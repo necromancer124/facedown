@@ -68,15 +68,15 @@ const looksTextual = (type = '') => !type || /^text\/|json|xml|javascript|x-www-
  *   secrets: { NAME: realValue }   allow: { NAME: [hosts] }
  * Resolves to { env, placeholders, used, close() }.
  * `env` is what to add to the program's environment.
- * `upstreamCa` is for tests (a private CA the fake "real site" uses).
+ * `upstreamCa` and `authority` are for tests (a private CA the fake "real
+ * site" uses, and a stand-in for this run's certificate authority).
  */
-export async function startSecretProxy({ secrets, allow, upstreamCa } = {}) {
+export async function startSecretProxy({ secrets, allow, upstreamCa, authority = createAuthority() } = {}) {
   const placeholders = {};
   for (const name of Object.keys(secrets)) {
     placeholders[name] = `facedown-placeholder-${name}-${randomBytes(6).toString('hex')}`;
   }
   const used = {}; // NAME -> { host: count }
-  const authority = createAuthority();
 
   /** Keys whose real value may go to this host (over this scheme). */
   function keysFor(host, secure) {
@@ -106,6 +106,15 @@ export async function startSecretProxy({ secrets, allow, upstreamCa } = {}) {
   }
 
   async function forward(req, res, { host, port, secure }) {
+    // Every failure ends the program's request: a 502 if nothing was sent yet,
+    // otherwise a cut connection. Never a request left waiting forever, and
+    // never an unhandled rejection (which would end `facedown run` itself).
+    const fail = (err) => {
+      if (res.writableEnded || res.destroyed) return;
+      if (res.headersSent) return res.destroy();
+      res.writeHead(502, { 'content-type': 'text/plain' });
+      res.end(`facedown proxy: ${swapOut(String(err?.message ?? err))}\n`);
+    };
     try {
       const names = keysFor(host, secure);
       let body = await readBody(req);
@@ -139,27 +148,27 @@ export async function startSecretProxy({ secrets, allow, upstreamCa } = {}) {
         timeout: 60_000,
       });
       upstream.on('timeout', () => upstream.destroy(new Error('upstream timeout')));
-      upstream.on('error', (err) => {
-        if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' });
-        res.end(`facedown proxy: ${swapOut(err.message)}\n`);
-      });
+      upstream.on('error', fail);
       upstream.on('response', async (up) => {
-        let data = await readBody(up);
-        data = Object.values(secrets).reduce((acc, value, i) => replaceAll(acc, value, Object.values(placeholders)[i]), data);
-        if (looksTextual(up.headers['content-type'])) data = Buffer.from(redactor().finish(data.toString('utf8')), 'utf8');
-        const out = {};
-        for (const [k, v] of Object.entries(up.headers)) {
-          if (['transfer-encoding', 'connection', 'keep-alive', 'content-length'].includes(k)) continue;
-          out[k] = Array.isArray(v) ? v.map(swapOut) : swapOut(String(v));
+        try {
+          let data = await readBody(up); // rejects if the site cuts its reply short
+          data = Object.values(secrets).reduce((acc, value, i) => replaceAll(acc, value, Object.values(placeholders)[i]), data);
+          if (looksTextual(up.headers['content-type'])) data = Buffer.from(redactor().finish(data.toString('utf8')), 'utf8');
+          const out = {};
+          for (const [k, v] of Object.entries(up.headers)) {
+            if (['transfer-encoding', 'connection', 'keep-alive', 'content-length'].includes(k)) continue;
+            out[k] = Array.isArray(v) ? v.map(swapOut) : swapOut(String(v));
+          }
+          out['content-length'] = String(data.length);
+          res.writeHead(up.statusCode, up.statusMessage, out);
+          res.end(data);
+        } catch (err) {
+          fail(err);
         }
-        out['content-length'] = String(data.length);
-        res.writeHead(up.statusCode, up.statusMessage, out);
-        res.end(data);
       });
       upstream.end(body);
     } catch (err) {
-      if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' });
-      res.end(`facedown proxy: ${swapOut(String(err.message))}\n`);
+      fail(err);
     }
   }
 
@@ -211,9 +220,17 @@ export async function startSecretProxy({ secrets, allow, upstreamCa } = {}) {
       remote.on('error', () => client.destroy());
       return;
     }
+    // Load this host's certificate before saying yes, so a certificate that
+    // cannot be used is a clear refusal, not an exception or a silent stall.
+    let secureContext;
+    try {
+      secureContext = tls.createSecureContext(authority.issue(host));
+    } catch {
+      client.end('HTTP/1.1 502 Bad Gateway\r\n\r\n');
+      return;
+    }
     client.write('HTTP/1.1 200 Connection Established\r\n\r\n');
-    const { cert, key } = authority.issue(host);
-    const secure = new tls.TLSSocket(client, { isServer: true, cert, key, ALPNProtocols: ['http/1.1'] });
+    const secure = new tls.TLSSocket(client, { isServer: true, secureContext, ALPNProtocols: ['http/1.1'] });
     secure.facedownTarget = { host, port, secure: true };
     secure.on('error', () => secure.destroy());
     if (head?.length) client.unshift(head);
