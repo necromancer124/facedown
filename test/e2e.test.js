@@ -451,6 +451,31 @@ test('mcp (as plugin): never uses its own install folder, uses the project inste
   assert.ok(!fs.existsSync(path.join(pluginRoot, '.env.facedown')));
 });
 
+test('mcp: a FACEDOWN_DIR the client did not fill in ("${workspaceFolder}") is ignored, with a note', () => {
+  // Seen for real: VS Code's Copilot harness passes "${workspaceFolder}"
+  // through literally, starting the server in the project folder.
+  const ask = (cwd, dir) => {
+    const input =
+      JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } }) + '\n' +
+      JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_keys', arguments: {} } }) + '\n';
+    const r = spawnSync(process.execPath, [CLI, 'mcp'], { cwd, env: { ...env, FACEDOWN_DIR: dir }, input, encoding: 'utf8' });
+    return r.stdout.trim().split('\n').map((l) => JSON.parse(l)).find((m) => m.id === 2).result.content[0].text;
+  };
+  const proj = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'facedown-wsf-')));
+  assert.equal(spawnSync(process.execPath, [CLI, 'init'], { cwd: proj, env, encoding: 'utf8' }).status, 0);
+  for (const dir of ['${workspaceFolder}', '%PROJECT_DIR%']) {
+    const text = ask(proj, dir);
+    assert.equal(text.split('\n')[0], `Vault: ${path.join(proj, '.env.facedown')}`, 'the first line still names the vault');
+    assert.ok(text.includes(`Note for the user: FACEDOWN_DIR is "${dir}", which the MCP client did not fill in, so it is ignored.`), text);
+  }
+  // In a folder with no vault, a new one would go in that folder, never in a
+  // folder literally named "${workspaceFolder}".
+  const empty = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'facedown-empty-')));
+  assert.match(ask(empty, '${workspaceFolder}'), new RegExp(`add_key would create one in ${empty.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}\\)`));
+  // A real path still wins over the working folder.
+  assert.equal(ask(empty, proj).split('\n')[0], `Vault: ${path.join(proj, '.env.facedown')}`);
+});
+
 test('mcp: bad messages get an error and never stop the server', () => {
   const lines = [
     'null',

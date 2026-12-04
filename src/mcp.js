@@ -169,9 +169,20 @@ export async function serveMcp() {
   const skip = process.env.FACEDOWN_SKIP_DIR ? norm(process.env.FACEDOWN_SKIP_DIR) : null;
   const usable = (d) => Boolean(d) && !(skip && norm(d).startsWith(skip));
 
+  // Some MCP clients pass config values through as written: the Copilot
+  // harness in VS Code hands over "${workspaceFolder}" literally. Used as a
+  // path, that would put a new vault in a folder named "${workspaceFolder}".
+  // Such a value is ignored; list_keys tells the user.
+  const dirSetting = process.env.FACEDOWN_DIR;
+  const unexpanded = Boolean(dirSetting) && /\$\{[^}]*\}|%[A-Za-z_][A-Za-z0-9_]*%/.test(dirSetting);
+  const dirNote = unexpanded
+    ? `Note for the user: FACEDOWN_DIR is "${dirSetting}", which the MCP client did not fill in, so it is ignored. ` +
+      'Set it to the full path of the project folder, or remove it.\n'
+    : '';
+
   function locate() {
-    if (process.env.FACEDOWN_DIR) {
-      return { file: Vault.find(process.env.FACEDOWN_DIR), createIn: process.env.FACEDOWN_DIR };
+    if (dirSetting && !unexpanded) {
+      return { file: Vault.find(dirSetting), createIn: dirSetting };
     }
     const dirs = [process.cwd(), process.env.CLAUDE_PROJECT_DIR].filter(usable);
     for (const dir of dirs) {
@@ -227,14 +238,15 @@ export async function serveMcp() {
   const handlers = {
     async list_keys() {
       const { file, createIn } = locate();
-      if (!file && !createIn) return NO_PROJECT;
-      if (!file) return `There is no vault yet (add_key would create one in ${createIn}).`;
+      if (!file && !createIn) return dirNote + NO_PROJECT;
+      if (!file) return `${dirNote}There is no vault yet (add_key would create one in ${createIn}).`;
       refreshUpdate();
       const keys = Vault.load(file).list();
       const legacy =
-        path.basename(file) === LEGACY_FILE_NAME
+        dirNote +
+        (path.basename(file) === LEGACY_FILE_NAME
           ? `Note for the user: this vault still has its old name (${LEGACY_FILE_NAME}); "facedown migrate" in a terminal renames it.\n`
-          : '';
+          : '');
       if (!keys.length) return `Vault: ${file}\n${updateLine()}${legacy}The vault is empty. Call add_key to add a secret.`;
       return `Vault: ${file}\n${updateLine()}${legacy}` + keys
         .map((k) => {
