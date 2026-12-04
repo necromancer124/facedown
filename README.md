@@ -33,12 +33,20 @@ Claude:  ▶ http_request  Authorization: Bearer {{GITHUB_TOKEN}}
            and hides the token in whatever comes back
 ```
 
-**Why "facedown"?** Like a card played face down: it counts in the game, but
-nobody at the table sees what it is. The AI plays your secrets face down.
+<div align="center">
 
-<p align="center">
-  <img src="https://raw.githubusercontent.com/necromancer124/facedown/main/docs/images/facedown-demo.gif" alt="Animation: the cards are flipped face down. A hacker's photo shows only the card back. Clawd still plays the card into api.github.com, and when it tries evil.example it gets stamped BLOCKED." width="420">
-</p>
+**Why "facedown"?**<br>
+Like a card played face down: it counts in the game,<br>
+but nobody at the table sees what it is.<br>
+The AI plays your secrets face down.
+
+<br>
+
+<img src="https://raw.githubusercontent.com/necromancer124/facedown/main/docs/images/facedown-demo.gif" alt="Animation: the cards are flipped face down. A hacker's photo shows only the card back. Clawd still plays the card into api.github.com, and when it tries evil.example it gets stamped BLOCKED." width="480">
+
+<sub><i>The AI can still play the card. Nobody gets to see it.</i></sub>
+
+</div>
 
 > **Status: v0.5 preview. Windows, macOS and Linux.**
 > Needs Node 20 or newer, no other dependencies.
