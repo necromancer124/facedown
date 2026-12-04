@@ -8,7 +8,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { after, before, test } from 'node:test';
 import tls from 'node:tls';
-import { createAuthority } from '../src/certs.js';
+import { createAuthority, derInteger } from '../src/certs.js';
 import { describeUse, startSecretProxy } from '../src/proxy.js';
 
 // Tests never write to the real macOS Keychain or Linux keyring (the keystore
@@ -168,4 +168,21 @@ test('certs: certificates are valid, signed by the run CA, and name the host', (
     assert.ok(cert.checkHost(host) || cert.checkIP(host));
   }
   assert.notEqual(createAuthority().certPem, ca.certPem, 'a new CA every time');
+});
+
+test('certs: integers use the shortest DER form, so random serials always parse', () => {
+  const hex = (bytes) => derInteger(Buffer.from(bytes)).toString('hex');
+  assert.equal(hex([0]), '020100');
+  assert.equal(hex([0x05]), '020105');
+  assert.equal(hex([0x80]), '02020080');
+  assert.equal(hex([0, 0, 0x05, 0x06]), '02020506', 'leading zeros are dropped');
+  assert.equal(hex([0, 0x80, 0x01]), '0203008001', 'one zero stays when the top bit is set');
+  // A serial starting with 0x00 used to make about 1 certificate in 128
+  // unreadable (OpenSSL: "illegal padding"). 300 authorities issue 600
+  // certificates: the old code would fail this almost every time.
+  for (let i = 0; i < 300; i++) {
+    const ca = createAuthority('serial check');
+    const caCert = new X509Certificate(ca.certPem);
+    assert.equal(new X509Certificate(ca.issue('localhost').cert).verify(caCert.publicKey), true);
+  }
 });
