@@ -36,6 +36,10 @@ Claude:  ▶ http_request  Authorization: Bearer {{GITHUB_TOKEN}}
 **Why "facedown"?** Like a card played face down: it counts in the game, but
 nobody at the table sees what it is. The AI plays your secrets face down.
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/necromancer124/facedown/main/docs/images/facedown-demo.gif" alt="Animation: the cards are flipped face down. A hacker's photo shows only the card back. Clawd still plays the card into api.github.com, and when it tries evil.example it gets stamped BLOCKED." width="420">
+</p>
+
 > **Status: v0.5 preview. Windows, macOS and Linux.**
 > Needs Node 20 or newer, no other dependencies.
 
