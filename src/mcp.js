@@ -241,7 +241,10 @@ export async function serveMcp() {
       // Check the name and hosts before bothering the user.
       Vault.check(name, allow);
       if (!canPromptInWindow()) {
-        return `I cannot open a password window on this system. Ask the user to run this in their own terminal:\n  facedown set ${name}`;
+        return (
+          'I cannot open a password window on this system (no desktop, or on Linux zenity is not installed). ' +
+          `Ask the user to run this in their own terminal:\n  facedown set ${name}`
+        );
       }
       // One window at a time.
       const turn = promptQueue.then(async () => {

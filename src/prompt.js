@@ -1,10 +1,12 @@
 // Ask the human for a secret value without the AI seeing it.
 //
 //  - In a real terminal: a prompt with hidden typing.
-//  - Without a terminal (the AI started us) on Windows: a small password
-//    window that appears on the user's screen.
+//  - Without a terminal (the AI started us): a small password window that
+//    appears on the user's screen. Windows uses a PowerShell/WinForms window,
+//    macOS a native dialog (osascript), Linux a zenity dialog (GNOME, KDE and
+//    most desktops have it).
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { splitRule } from './format.js';
 import { describeAllow } from './vault.js';
 
@@ -19,10 +21,38 @@ export function canPromptInTerminal() {
   return Boolean(process.stdin.isTTY && process.stderr.isTTY);
 }
 
-export function canPromptInWindow() {
+/**
+ * Which kind of window this computer can show, or null: 'powershell'
+ * (Windows), 'osascript' (macOS) or 'zenity' (Linux with a desktop).
+ */
+export function windowBackend() {
   // FACEDOWN_NO_WINDOW=1 can only take a permission away (nothing gets
   // approved without a window), so it is safe for tests and headless use.
-  return process.platform === 'win32' && process.env.FACEDOWN_NO_WINDOW !== '1';
+  if (process.env.FACEDOWN_NO_WINDOW === '1') return null;
+  if (process.platform === 'win32') return 'powershell';
+  if (process.platform === 'darwin') {
+    // Over SSH there is nobody at the screen to answer a dialog.
+    if (process.env.SSH_CONNECTION || process.env.SSH_TTY) return null;
+    return 'osascript';
+  }
+  if (process.platform === 'linux') {
+    if (!process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) return null;
+    return hasZenity() ? 'zenity' : null;
+  }
+  return null;
+}
+
+let zenityCache;
+function hasZenity() {
+  if (zenityCache === undefined) {
+    const res = spawnSync('zenity', ['--version'], { encoding: 'utf8', timeout: 10_000 });
+    zenityCache = !res.error && res.status === 0;
+  }
+  return zenityCache;
+}
+
+export function canPromptInWindow() {
+  return windowBackend() !== null;
 }
 
 export function promptTerminal(label) {
@@ -136,10 +166,22 @@ if ($script:timedOut) {
 `;
 
 /**
- * Opens a password window on the user's screen (Windows). By default it asks
- * for a secret value; `title`, `note` and `okText` reword it (for a passphrase).
+ * Opens a password window on the user's screen. By default it asks for a
+ * secret value; `title`, `note` and `okText` reword it (for a passphrase).
  */
 export function promptWindow(name, details = '', timeoutSeconds = 300, { title, note, okText } = {}) {
+  const texts = {
+    title: title ?? `Enter the secret value for ${name}`,
+    note: note ?? 'It is encrypted on this computer. The AI never sees what you type here.',
+    okText: okText ?? 'Save',
+  };
+  const backend = windowBackend();
+  if (backend === 'osascript') return promptWindowMac(details, timeoutSeconds, texts);
+  if (backend === 'zenity') return promptWindowZenity(details, timeoutSeconds, texts);
+  return promptWindowWindows(name, details, timeoutSeconds, texts);
+}
+
+function promptWindowWindows(name, details, timeoutSeconds, { title, note, okText }) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       'powershell.exe',
@@ -150,9 +192,9 @@ export function promptWindow(name, details = '', timeoutSeconds = 300, { title, 
           FACEDOWN_PROMPT_NAME: name,
           FACEDOWN_PROMPT_DETAILS: details,
           FACEDOWN_PROMPT_TIMEOUT: String(timeoutSeconds),
-          FACEDOWN_PROMPT_TITLE: title ?? `Enter the secret value for ${name}`,
-          FACEDOWN_PROMPT_NOTE: note ?? 'It is encrypted on this computer. The AI never sees what you type here.',
-          FACEDOWN_PROMPT_OK: okText ?? 'Save',
+          FACEDOWN_PROMPT_TITLE: title,
+          FACEDOWN_PROMPT_NOTE: note,
+          FACEDOWN_PROMPT_OK: okText,
         },
         stdio: ['ignore', 'pipe', 'ignore'],
       }
@@ -234,8 +276,15 @@ elseif ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Wr
 else { [Console]::Out.Write('CANCEL') }
 `;
 
-/** A yes/no window (Windows). Resolves true only if the user clicked the OK button. */
+/** A yes/no window. Resolves true only if the user clicked the OK button. */
 export function confirmWindow({ title, details, okText = 'Allow', timeoutSeconds = 120 }) {
+  const backend = windowBackend();
+  if (backend === 'osascript') return confirmWindowMac({ title, details, okText, timeoutSeconds });
+  if (backend === 'zenity') return confirmWindowZenity({ title, details, okText, timeoutSeconds });
+  return confirmWindowWindows({ title, details, okText, timeoutSeconds });
+}
+
+function confirmWindowWindows({ title, details, okText, timeoutSeconds }) {
   return new Promise((resolve, reject) => {
     const child = spawn(
       'powershell.exe',
@@ -263,6 +312,166 @@ export function confirmWindow({ title, details, okText = 'Allow', timeoutSeconds
   });
 }
 
+// ---- macOS: native dialogs through osascript (JavaScript for Automation) ----
+//
+// All text goes in through environment variables, never the script source,
+// so a key description can't inject code. The dialog answers on stdout the
+// same way the Windows window does: OK:<base64>, YES, CANCEL or TIMEOUT.
+
+const MAC_SCRIPT = `
+ObjC.import('Foundation');
+function env(k) {
+  const v = $.NSProcessInfo.processInfo.environment.objectForKey(k);
+  return v.isNil() ? '' : ObjC.unwrap(v);
+}
+function run() {
+  const app = Application.currentApplication();
+  app.includeStandardAdditions = true;
+  app.activate();
+  const mode = env('FACEDOWN_MAC_MODE');
+  const ok = env('FACEDOWN_MAC_OK');
+  const text = env('FACEDOWN_MAC_TEXT');
+  const opts = {
+    withTitle: 'facedown',
+    buttons: ['Cancel', ok],
+    cancelButton: 'Cancel',
+  };
+  const timeout = parseInt(env('FACEDOWN_PROMPT_TIMEOUT'), 10);
+  if (timeout > 0) opts.givingUpAfter = timeout;
+  if (mode === 'password') {
+    opts.defaultAnswer = '';
+    opts.hiddenAnswer = true;
+    opts.defaultButton = ok;
+    opts.withIcon = 'note';
+  } else {
+    // Return means Cancel: approving takes a deliberate click.
+    opts.defaultButton = 'Cancel';
+    opts.withIcon = 'caution';
+  }
+  let r;
+  try {
+    r = app.displayDialog(text, opts);
+  } catch (e) {
+    return e.errorNumber === -128 ? 'CANCEL' : 'ERROR';
+  }
+  if (r.gaveUp) return 'TIMEOUT';
+  if (r.buttonReturned !== ok) return 'CANCEL';
+  if (mode !== 'password') return 'YES';
+  const data = $(r.textReturned).dataUsingEncoding($.NSUTF8StringEncoding);
+  return 'OK:' + ObjC.unwrap(data.base64EncodedStringWithOptions(0));
+}
+`;
+
+function runMacDialog(env) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('/usr/bin/osascript', ['-l', 'JavaScript', '-e', MAC_SCRIPT], {
+      env: { ...process.env, ...env },
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    let out = '';
+    child.stdout.on('data', (c) => (out += c.toString('utf8')));
+    child.on('error', reject);
+    child.on('close', () => resolve(out.trim()));
+  });
+}
+
+async function promptWindowMac(details, timeoutSeconds, { title, note, okText }) {
+  let out;
+  try {
+    out = await runMacDialog({
+      FACEDOWN_MAC_MODE: 'password',
+      FACEDOWN_MAC_TEXT: [title, details, note].filter(Boolean).join('\n\n'),
+      FACEDOWN_MAC_OK: okText,
+      FACEDOWN_PROMPT_TIMEOUT: String(timeoutSeconds),
+    });
+  } catch (e) {
+    throw new Error(`cannot open the password window: ${e.message}`);
+  }
+  if (out.startsWith('OK:')) return Buffer.from(out.slice(3), 'base64').toString('utf8');
+  if (out === 'TIMEOUT') throw new PromptCancelled('nobody answered the password window in time');
+  if (out === 'CANCEL') throw new PromptCancelled();
+  throw new Error('the password window failed to open');
+}
+
+async function confirmWindowMac({ title, details, okText, timeoutSeconds }) {
+  let out;
+  try {
+    out = await runMacDialog({
+      FACEDOWN_MAC_MODE: 'confirm',
+      FACEDOWN_MAC_TEXT: [title, details].filter(Boolean).join('\n\n'),
+      FACEDOWN_MAC_OK: okText,
+      FACEDOWN_PROMPT_TIMEOUT: String(timeoutSeconds),
+    });
+  } catch (e) {
+    throw new Error(`cannot open the confirmation window: ${e.message}`);
+  }
+  if (out === 'YES') return true;
+  if (out === 'CANCEL' || out === 'TIMEOUT') return false;
+  throw new Error('the confirmation window failed to open');
+}
+
+// ---- Linux: zenity dialogs ----
+//
+// The text is passed as an argument (it holds only names, descriptions and
+// sites, never a value); the typed value comes back on stdout. zenity exits
+// 0 for OK, 1 for Cancel or closing the window, 5 when the timeout ran out.
+
+const pango = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+function runZenity(args) {
+  return new Promise((resolve, reject) => {
+    const child = spawn('zenity', args, { stdio: ['ignore', 'pipe', 'ignore'] });
+    let out = '';
+    child.stdout.on('data', (c) => (out += c.toString('utf8')));
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, out }));
+  });
+}
+
+async function promptWindowZenity(details, timeoutSeconds, { title, note, okText }) {
+  const text = `<b>${pango(title)}</b>\n\n${[details, note].filter(Boolean).map(pango).join('\n\n')}`;
+  let res;
+  try {
+    res = await runZenity([
+      '--entry',
+      '--hide-text',
+      '--title=facedown',
+      `--text=${text}`,
+      `--ok-label=${okText}`,
+      '--cancel-label=Cancel',
+      ...(timeoutSeconds > 0 ? [`--timeout=${timeoutSeconds}`] : []),
+    ]);
+  } catch (e) {
+    throw new Error(`cannot open the password window: ${e.message}`);
+  }
+  if (res.code === 0) return res.out.replace(/\r?\n$/, '');
+  if (res.code === 5) throw new PromptCancelled('nobody answered the password window in time');
+  if (res.code === 1) throw new PromptCancelled();
+  throw new Error('the password window failed to open');
+}
+
+async function confirmWindowZenity({ title, details, okText, timeoutSeconds }) {
+  const text = `<b>${pango(title)}</b>\n\n${pango(details ?? '')}`;
+  let res;
+  try {
+    res = await runZenity([
+      '--question',
+      '--title=facedown',
+      `--text=${text}`,
+      `--ok-label=${okText}`,
+      '--cancel-label=Cancel',
+      // Enter means Cancel: approving takes a deliberate click.
+      '--default-cancel',
+      ...(timeoutSeconds > 0 ? [`--timeout=${timeoutSeconds}`] : []),
+    ]);
+  } catch (e) {
+    throw new Error(`cannot open the confirmation window: ${e.message}`);
+  }
+  if (res.code === 0) return true;
+  if (res.code === 1 || res.code === 5) return false;
+  throw new Error('the confirmation window failed to open');
+}
+
 function confirmTerminal(question) {
   return new Promise((resolve) => {
     const { stdin, stderr } = process;
@@ -278,8 +487,8 @@ function confirmTerminal(question) {
 
 /**
  * Ask the user to approve sending a key to new hosts. Resolves true or false.
- * On Windows this is always a window, even from a terminal, so a program that
- * types into a terminal cannot answer it.
+ * When a window can open it is always a window, even from a terminal, so a
+ * program that types into a terminal cannot answer it.
  */
 export async function confirmNewHosts(name, hosts, { description, forText } = {}) {
   // Rules may carry an end time ("host@<seconds>"): show it as "host (until 14:30)".
@@ -298,8 +507,8 @@ export async function confirmNewHosts(name, hosts, { description, forText } = {}
 
 /**
  * Ask the user to approve something. Resolves true or false.
- * On Windows this is always a window, even from a terminal, so a program that
- * types into a terminal cannot answer it.
+ * When a window can open it is always a window, even from a terminal, so a
+ * program that types into a terminal cannot answer it.
  */
 export async function confirmAction({ title, details, okText }) {
   if (canPromptInWindow()) return confirmWindow({ title, details, okText });
@@ -335,8 +544,8 @@ export function describeKeyForPrompt({ description, allow, previousAllow = [], r
 }
 
 /**
- * Ask the user for a passphrase (export and import). On Windows this is always
- * a window, even from a terminal, like the confirmations: a program that types
+ * Ask the user for a passphrase (export and import). When a window can open
+ * it is always a window, even from a terminal, like the confirmations: a program that types
  * into a terminal cannot answer it. There is deliberately no stdin or
  * environment-variable way in: whoever knows the passphrase can open the export.
  */

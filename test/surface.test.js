@@ -10,6 +10,10 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+// Tests never write to the real macOS Keychain or Linux keyring (the keystore
+// test turns it on for one round trip and cleans up).
+process.env.FACEDOWN_NO_KEYCHAIN ??= '1';
+
 const root = fileURLToPath(new URL('..', import.meta.url));
 const CLI = path.join(root, 'src', 'cli.js');
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'facedown-home-'));

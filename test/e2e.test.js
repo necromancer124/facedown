@@ -9,6 +9,10 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+// Tests never write to the real macOS Keychain or Linux keyring (the keystore
+// test turns it on for one round trip and cleans up).
+process.env.FACEDOWN_NO_KEYCHAIN ??= '1';
+
 const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 const SECRET = 'sk-test-9f8e7d6c5b4a';
 const OTHER = 'second-secret-value';

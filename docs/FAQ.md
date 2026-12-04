@@ -31,8 +31,8 @@ nothing else changes.
 ### "no key for this vault on this computer"
 
 The vault file is here, but its unlock key is not. The key is stored in your
-home folder (`~/.facedown/keys`) and, on Windows, locked to your Windows
-account. This happens when the project was copied from another computer or
+home folder (`~/.facedown/keys`), locked to your Windows account on Windows,
+or kept in the Keychain (macOS) or your keyring (Linux). This happens when the project was copied from another computer or
 account, or the key folder was deleted.
 
 - If you still have the original computer: run `facedown export backup.facedown`
@@ -121,3 +121,19 @@ their own vault with the same key names, so the code works for everyone.
 Not through facedown: there is no command or tool that prints a value. But an
 AI with a full shell runs as you, and could work around it on purpose. See
 "What it protects, and what it does not" in the [README](../README.md).
+
+### macOS: "the key for this vault is not in the macOS Keychain"
+
+The key file says the key is in your login Keychain, but it could not be read.
+Usually the keychain is locked, for example in an SSH session: run
+`security unlock-keychain` and try again. Keys are listed in Keychain Access
+under the name `facedown vault <id>`.
+
+### Linux: no window opens, or keys are "kept in a file"
+
+facedown uses `zenity` for its windows and `secret-tool` (from libsecret) for
+your keyring. Install both, for example `sudo apt install zenity
+libsecret-tools` on Debian and Ubuntu or `sudo dnf install zenity libsecret`
+on Fedora, and run `facedown doctor`. Without a desktop (a server, a
+container) values are typed in a terminal and the key is kept in a file only
+your user can read, which is the best a machine without a keyring can do.

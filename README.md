@@ -6,7 +6,7 @@
   <a href="https://github.com/necromancer124/facedown/actions/workflows/test.yml"><img src="https://github.com/necromancer124/facedown/actions/workflows/test.yml/badge.svg" alt="tests"></a>
   <a href="https://www.npmjs.com/package/facedown"><img src="https://img.shields.io/npm/v/facedown?color=0d9488" alt="npm"></a>
   <img src="https://img.shields.io/badge/node-%E2%89%A520-339933" alt="Node 20 or newer">
-  <img src="https://img.shields.io/badge/platform-Windows%20(Linux%20%26%20macOS%20planned)-0078d4" alt="Windows for now">
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078d4" alt="Windows, macOS and Linux">
   <img src="https://img.shields.io/badge/dependencies-0-0d9488" alt="no dependencies">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/necromancer124/facedown?color=64748b" alt="MIT license"></a>
   <a href="https://registry.modelcontextprotocol.io/v0/servers/io.github.necromancer124%2Ffacedown/versions/latest"><img src="https://img.shields.io/badge/MCP%20Registry-listed-7c3aed" alt="Listed in the official MCP Registry"></a>
@@ -36,7 +36,7 @@ Claude:  ▶ http_request  Authorization: Bearer {{GITHUB_TOKEN}}
 **Why "facedown"?** Like a card played face down: it counts in the game, but
 nobody at the table sees what it is. The AI plays your secrets face down.
 
-> **Status: v0.4 preview. Windows for now; Linux and macOS are planned.**
+> **Status: v0.4 preview, now on Windows, macOS and Linux.**
 > Needs Node 20 or newer, no other dependencies.
 
 > **What 1.0 promises:** facedown stops keys leaking *by accident*: into the
@@ -67,8 +67,9 @@ DB_PASSWORD=enc:v2:Lw91…
 - **Names, notes and allowed sites are plain text.** The AI reads them to know
   what exists.
 - **Values are encrypted** (AES-256-GCM). The unlock key is *not* in the
-  project: it is in your home folder (`~/.facedown/keys/`), and on Windows it
-  is locked to your Windows account.
+  project: on Windows it is locked to your Windows account (DPAPI), on macOS
+  it is in your Keychain, and on Linux it is in your keyring (or, on a machine
+  without one, a file in `~/.facedown/keys/` only you can read).
 - **There is no command that prints a value.** A secret only ever goes to the
   environment of a program you run, or into a web request to a site you
   allowed.
@@ -253,7 +254,7 @@ facedown allow GITHUB_TOKEN api.github.com
   can't be extended by editing the file.
 - `facedown allow NAME --clear` removes all sites.
 - **Adding a site to a saved secret always asks you first**, in a confirmation
-  window on Windows (or a y/N question in a terminal elsewhere), even when an
+  window (or a y/N question in a terminal when no window can open), even when an
   AI runs the command. Removing sites needs no confirmation.
 - `set NAME --allow site` sets the sites together with a **new** value, so no
   window asks about them: a value already stored is never sent anywhere new
@@ -264,7 +265,7 @@ facedown allow GITHUB_TOKEN api.github.com
 
 ### Moving to another computer
 
-A vault only opens on the computer and Windows account that made it. To take
+A vault only opens on the computer and user account that made it. To take
 your secrets along, export them with a passphrase you choose:
 
 ```bash
@@ -401,8 +402,11 @@ Other limits:
   Key names are never masked, even when a value appears inside one.
 - The vault only opens on the computer and account that created it. To move
   it, use `facedown export` and `facedown import`.
-- The windows exist on Windows only. On Linux and macOS use `facedown set
-  NAME` in a terminal; those platforms are untested.
+- The windows need a desktop: PowerShell on Windows, the built-in dialogs on
+  macOS, and `zenity` on Linux (`sudo apt install zenity libsecret-tools`).
+  Over SSH or in a container, use `facedown set NAME` in a terminal, and on
+  Linux without a keyring the unlock key is a file only you can read.
+  `facedown doctor` says what your system has.
 
 Found a security problem? See [SECURITY.md](SECURITY.md). Think you can get a
 secret out anyway? [Try to break it](docs/CHALLENGE.md).
@@ -444,7 +448,7 @@ was called blind-env.)
 npm test
 ```
 
-The tests run on every push on Windows with Node 20, 22 and 24. The full manual
+The tests run on every push on Windows, macOS and Linux with Node 20, 22 and 24. The full manual
 test, written as a prompt for an AI session, is in
 [docs/TEST-PROMPT.md](docs/TEST-PROMPT.md).
 
@@ -474,7 +478,6 @@ is in [docs/STABILITY.md](docs/STABILITY.md); every change is in
 
 ## Roadmap
 
-- Linux and macOS: keychain protection for the key, and the windows
 - `login` tool: fill a username and password into a browser form
 - "This key may only be used by this command" rules for `run_with_secrets`
 

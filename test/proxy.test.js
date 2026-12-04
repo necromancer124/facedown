@@ -11,6 +11,10 @@ import tls from 'node:tls';
 import { createAuthority } from '../src/certs.js';
 import { describeUse, startSecretProxy } from '../src/proxy.js';
 
+// Tests never write to the real macOS Keychain or Linux keyring (the keystore
+// test turns it on for one round trip and cleans up).
+process.env.FACEDOWN_NO_KEYCHAIN ??= '1';
+
 const SECRET = 'sk-proxy-test-1234567890';
 const siteCa = createAuthority('test site CA');
 let site;
