@@ -1,6 +1,7 @@
 // MCP server (stdio). Gives an AI agent tools that take key NAMES and never
 // return key values.
 
+import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { httpRequest } from './http.js';
@@ -154,7 +155,15 @@ export async function serveMcp() {
   // FACEDOWN_SKIP_DIR (set by the plugin to its own install folder) is never
   // used: a vault must live in the user's project, not inside the plugin.
   const norm = (d) => {
-    const p = path.resolve(d) + path.sep;
+    // Follow symlinks: on macOS /var is really /private/var, and the working
+    // folder comes back in its real form while FACEDOWN_SKIP_DIR may not.
+    let real = path.resolve(d);
+    try {
+      real = fs.realpathSync(real);
+    } catch {
+      // a folder that doesn't exist: compare it as given
+    }
+    const p = real + path.sep;
     return process.platform === 'win32' ? p.toLowerCase() : p;
   };
   const skip = process.env.FACEDOWN_SKIP_DIR ? norm(process.env.FACEDOWN_SKIP_DIR) : null;
