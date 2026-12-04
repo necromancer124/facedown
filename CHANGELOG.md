@@ -7,6 +7,8 @@ is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-04
+
 ### Added
 - **macOS support.** The unlock key is kept in the login Keychain, and the
   password and confirmation windows are native macOS dialogs (Return means
@@ -17,7 +19,11 @@ is in [docs/STABILITY.md](docs/STABILITY.md).
 - `FACEDOWN_NO_KEYCHAIN=1` keeps the key in a 0600 file on macOS and Linux.
 - `facedown doctor` says how unlock keys are protected and whether windows can
   open on this system.
-- Tests run on macOS and Linux in CI.
+- Tests run on macOS and Linux in CI, and before every release.
+
+### Fixed
+- macOS: the plugin's own install folder is recognised even when it is
+  reached through a symlink (`/var` is really `/private/var`).
 
 ## [0.4.0] - 2026-11-25
 

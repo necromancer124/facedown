@@ -44,7 +44,8 @@ proof that it was built from this repository, at the tagged commit.
    git push origin main vX.Y.Z
    ```
 
-The workflow runs the tests on Windows (Node 20, 22, 24), then refuses to
+The workflow runs the tests on Windows, macOS and Linux (Node 20, 22, 24),
+then refuses to
 publish if the tag does not match all three versions or the changelog has no
 section for it. After publishing it creates the GitHub release with that
 changelog section as the notes.
