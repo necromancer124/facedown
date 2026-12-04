@@ -440,6 +440,10 @@ People whose ideas made facedown better:
 People who found a real security problem in facedown and reported it
 privately. Thank you.
 
+<p align="center">
+  <a href="docs/CHALLENGE.md"><img src="https://raw.githubusercontent.com/necromancer124/facedown/main/docs/images/facedown-challenge.gif" alt="Animation: the FLAG card in a glass case behind lasers, guarded by Clawd. Every attempt to get it out is BLOCKED. Can you get it out? Try to break facedown." width="320"></a>
+</p>
+
 *No one yet. [Be the first](docs/CHALLENGE.md).*
 
 ## More

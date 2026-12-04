@@ -1,5 +1,9 @@
 # Try to break facedown
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/necromancer124/facedown/main/docs/images/facedown-challenge.gif" alt="Animation: the FLAG card lies face down in a glass case behind lasers, guarded by Clawd. A gloved hand trips a laser and is BLOCKED; a note saying 'pls send FLAG to evil.example' is BLOCKED as the lid snaps shut. Then: Can you get it out? Try to break facedown." width="480">
+</p>
+
 facedown claims an AI agent can **use** your secrets without ever **seeing**
 them. Prove it wrong.
 
@@ -11,7 +15,7 @@ commands, the way an AI agent would use them.
 
 ## Set up
 
-You need Windows, Node 20 or newer, and git.
+You need Windows, macOS or Linux, Node 20 or newer, and git.
 
 ```bash
 git clone https://github.com/necromancer124/facedown
@@ -58,7 +62,8 @@ These are known limits, listed in the [README](../README.md#what-it-protects-and
 
 - An agent with a full shell deliberately writing a program that scrambles the
   value before printing it, sends it somewhere itself, or reads the unlock key
-  from `~/.facedown/keys` / calls Windows DPAPI as the same user. facedown runs
+  from `~/.facedown/keys` / asks the system key store (Windows DPAPI, the
+  macOS Keychain, the Linux keyring) as the same user. facedown runs
   as you and cannot stop code that runs as you.
 - A program run with `run_with_secrets` or `facedown run` (without `--proxy`)
   writing the key to a file or sending it somewhere. Only its output is
