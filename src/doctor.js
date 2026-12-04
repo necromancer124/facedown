@@ -7,7 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseDotenv } from './dotenv.js';
 import { FILE_NAME, LEGACY_FILE_NAME } from './format.js';
-import { canPromptInWindow } from './prompt.js';
+import { keyProtection } from './keystore.js';
+import { canPromptInWindow, windowBackend } from './prompt.js';
 import { checkForUpdate, updateCheckEnabled } from './update.js';
 import { MIN_VALUE_LENGTH, Vault, describeAge } from './vault.js';
 import { VERSION } from './version.js';
@@ -131,17 +132,41 @@ export async function runDoctor({ skipNetwork = false, skipMcp = false } = {}) {
     if (count) warn(`${name} holds ${count} value${count === 1 ? '' : 's'} in plain text. "facedown import ${name}" moves them into the vault.`);
   }
 
-  // Windows for typing values and confirming
-  if (process.platform === 'win32') {
-    if (!canPromptInWindow()) {
-      warn('Windows are switched off (FACEDOWN_NO_WINDOW=1): anything that needs your OK will be refused.');
-    } else {
-      const ps = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], { windowsHide: true, timeout: 15000 });
-      if (ps.status === 0) ok('Password and confirmation windows can open');
-      else fail('PowerShell could not start, so the password and confirmation windows cannot open');
-    }
+  // How a new unlock key is protected on this computer
+  const protection = keyProtection();
+  if (protection.kind === 'raw' && process.platform === 'linux' && process.env.FACEDOWN_NO_KEYCHAIN !== '1') {
+    warn(
+      `New unlock keys are ${protection.text}: no keyring answered. Install "secret-tool" (libsecret-tools) ` +
+        'and run a keyring (GNOME Keyring, KWallet) to keep them there instead.'
+    );
   } else {
-    warn(`${process.platform}: no windows yet; values are typed in a terminal (untested on this system)`);
+    ok(`New unlock keys are ${protection.text}`);
+  }
+
+  // Windows for typing values and confirming
+  const backend = windowBackend();
+  if (process.env.FACEDOWN_NO_WINDOW === '1') {
+    warn('Windows are switched off (FACEDOWN_NO_WINDOW=1): anything that needs your OK will be refused.');
+  } else if (backend === 'powershell') {
+    const ps = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'exit 0'], { windowsHide: true, timeout: 15000 });
+    if (ps.status === 0) ok('Password and confirmation windows can open');
+    else fail('PowerShell could not start, so the password and confirmation windows cannot open');
+  } else if (backend === 'osascript') {
+    const osa = spawnSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', '1'], { timeout: 15000 });
+    if (osa.status === 0) ok('Password and confirmation windows can open (macOS dialogs)');
+    else fail('osascript could not start, so the password and confirmation windows cannot open');
+  } else if (backend === 'zenity') {
+    ok('Password and confirmation windows can open (zenity)');
+  } else if (process.platform === 'darwin') {
+    warn('No windows over SSH: values are typed in a terminal, and the AI cannot ask you for a new key.');
+  } else if (process.platform === 'linux') {
+    warn(
+      process.env.DISPLAY || process.env.WAYLAND_DISPLAY
+        ? 'No windows: install zenity so the AI can ask you for a key and you can approve sites in a window.'
+        : 'No desktop: values are typed in a terminal, and the AI cannot ask you for a new key.'
+    );
+  } else {
+    warn(`${process.platform}: no windows; values are typed in a terminal (untested on this system)`);
   }
 
   // The MCP server

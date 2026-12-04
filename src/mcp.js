@@ -1,6 +1,7 @@
 // MCP server (stdio). Gives an AI agent tools that take key NAMES and never
 // return key values.
 
+import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { httpRequest } from './http.js';
@@ -154,7 +155,15 @@ export async function serveMcp() {
   // FACEDOWN_SKIP_DIR (set by the plugin to its own install folder) is never
   // used: a vault must live in the user's project, not inside the plugin.
   const norm = (d) => {
-    const p = path.resolve(d) + path.sep;
+    // Follow symlinks: on macOS /var is really /private/var, and the working
+    // folder comes back in its real form while FACEDOWN_SKIP_DIR may not.
+    let real = path.resolve(d);
+    try {
+      real = fs.realpathSync(real);
+    } catch {
+      // a folder that doesn't exist: compare it as given
+    }
+    const p = real + path.sep;
     return process.platform === 'win32' ? p.toLowerCase() : p;
   };
   const skip = process.env.FACEDOWN_SKIP_DIR ? norm(process.env.FACEDOWN_SKIP_DIR) : null;
@@ -241,7 +250,10 @@ export async function serveMcp() {
       // Check the name and hosts before bothering the user.
       Vault.check(name, allow);
       if (!canPromptInWindow()) {
-        return `I cannot open a password window on this system. Ask the user to run this in their own terminal:\n  facedown set ${name}`;
+        return (
+          'I cannot open a password window on this system (no desktop, or on Linux zenity is not installed). ' +
+          `Ask the user to run this in their own terminal:\n  facedown set ${name}`
+        );
       }
       // One window at a time.
       const turn = promptQueue.then(async () => {

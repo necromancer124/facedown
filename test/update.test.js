@@ -11,6 +11,10 @@ import { fileURLToPath } from 'node:url';
 import { checkForUpdate, compareVersions, updateNotice } from '../src/update.js';
 import { VERSION } from '../src/version.js';
 
+// Tests never write to the real macOS Keychain or Linux keyring (the keystore
+// test turns it on for one round trip and cleans up).
+process.env.FACEDOWN_NO_KEYCHAIN ??= '1';
+
 const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 let server;
 let registry; // what the fake registry answers

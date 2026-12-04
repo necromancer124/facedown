@@ -23,15 +23,17 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: npm test
 
-  # Linux is not supported yet (planned after 1.0). This job shows how close it
-  # is, without failing the build.
-  linux-preview:
-    name: Linux preview (allowed to fail)
-    runs-on: ubuntu-latest
-    continue-on-error: true
+  unix:
+    name: ${{ matrix.os == 'macos-latest' && 'macOS' || 'Linux' }}, Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        node: [20, 22, 24]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: ${{ matrix.node }}
       - run: npm test

@@ -4,13 +4,17 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
+// Tests never write to the real macOS Keychain or Linux keyring (the keystore
+// test turns it on for one round trip and cleans up).
+process.env.FACEDOWN_NO_KEYCHAIN ??= '1';
+
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'facedown-home-'));
 process.env.FACEDOWN_HOME = home;
 delete process.env.FACEDOWN_FILE;
 
 const { newMasterKey, open, seal } = await import('../src/crypto.js');
 const { parseVault, serializeVault } = await import('../src/format.js');
-const { loadKey, saveKey } = await import('../src/keystore.js');
+const { forgetKeychainKey, keyProtection, loadKey, saveKey } = await import('../src/keystore.js');
 const { createRedactor } = await import('../src/redact.js');
 const { Vault, hostAllowed } = await import('../src/vault.js');
 
@@ -91,6 +95,31 @@ test('keystore: the key survives a save and load, and is not stored in the clear
     assert.ok(!onDisk.includes(key.toString('base64')));
   }
   assert.throws(() => loadKey('never-created'), /no key for this vault/);
+});
+
+test('keystore: on macOS the key goes to the Keychain, on Linux to the keyring when one runs', () => {
+  const saved = process.env.FACEDOWN_NO_KEYCHAIN;
+  delete process.env.FACEDOWN_NO_KEYCHAIN;
+  const id = `unitTest${Date.now()}`;
+  try {
+    const key = newMasterKey();
+    saveKey(id, key);
+    assert.deepEqual(loadKey(id), key);
+    const onDisk = fs.readFileSync(path.join(home, 'keys', `${id}.key`), 'utf8');
+    const kind = keyProtection().kind;
+    if (process.platform === 'darwin') assert.equal(kind, 'keychain');
+    if (kind === 'keychain' || kind === 'secret-service') {
+      assert.equal(onDisk.trim(), `${kind}:`);
+      // The file alone is useless: without the keychain entry there is no key.
+      forgetKeychainKey(id);
+      assert.throws(() => loadKey(id), /not in/);
+    }
+    assert.ok(!onDisk.includes(key.toString('base64')) || kind === 'raw');
+  } finally {
+    forgetKeychainKey(id);
+    if (saved === undefined) delete process.env.FACEDOWN_NO_KEYCHAIN;
+    else process.env.FACEDOWN_NO_KEYCHAIN = saved;
+  }
 });
 
 test('vault: set, list, reveal, remove; the file never contains the value', () => {

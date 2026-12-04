@@ -9,12 +9,18 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+// Tests never write to the real macOS Keychain or Linux keyring (the keystore
+// test turns it on for one round trip and cleans up).
+process.env.FACEDOWN_NO_KEYCHAIN ??= '1';
+
 const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
 const SECRET = 'sk-test-9f8e7d6c5b4a';
 const OTHER = 'second-secret-value';
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'facedown-home-'));
-const project = fs.mkdtempSync(path.join(os.tmpdir(), 'facedown-proj-'));
+// realpath: on macOS the temp folder /var is really /private/var, and that is
+// the form a program sees as its working folder.
+const project = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'facedown-proj-')));
 // No windows during tests: anything that needs the user's OK is refused.
 const env = { ...process.env, FACEDOWN_HOME: home, FACEDOWN_NO_WINDOW: '1', FACEDOWN_NO_UPDATE_CHECK: '1' };
 delete env.FACEDOWN_FILE;
