@@ -19,7 +19,19 @@ function length(n) {
 const tlv = (tag, content) => Buffer.concat([Buffer.from([tag]), length(content.length), content]);
 const seq = (...items) => tlv(0x30, Buffer.concat(items));
 const set = (...items) => tlv(0x31, Buffer.concat(items));
-const integer = (bytes) => tlv(0x02, bytes[0] & 0x80 ? Buffer.concat([Buffer.from([0]), bytes]) : bytes);
+/**
+ * A non-negative INTEGER from big-endian bytes, in the shortest form DER
+ * allows. OpenSSL refuses a redundant leading zero ("illegal padding"), and a
+ * random serial starts with 0x00 about once in 128 tries; Node then silently
+ * drops such a certificate from a `ca` list instead of throwing.
+ */
+export function derInteger(bytes) {
+  let i = 0;
+  while (i < bytes.length - 1 && bytes[i] === 0) i++;
+  const v = bytes.subarray(i);
+  return tlv(0x02, v[0] & 0x80 ? Buffer.concat([Buffer.from([0]), v]) : v);
+}
+const integer = derInteger;
 const bool = (value) => tlv(0x01, Buffer.from([value ? 0xff : 0x00]));
 const octets = (bytes) => tlv(0x04, bytes);
 const bits = (bytes, unused = 0) => tlv(0x03, Buffer.concat([Buffer.from([unused]), bytes]));
