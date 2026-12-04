@@ -7,6 +7,19 @@ is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-04
+
+0.5.0 never reached npm: its release run failed on the bug fixed below. 0.5.1
+is the first published version with **macOS and Linux support**; everything
+listed under [0.5.0](https://github.com/necromancer124/facedown/blob/main/CHANGELOG.md#050---2026-12-04)
+is in it.
+
+### Fixed
+- `--proxy`: about 1 in 128 of the temporary certificates could not be read by
+  OpenSSL ("illegal padding" in the serial number), so a run could fail to
+  reach an allowed site (502) or a site could not be verified. Certificates
+  now always use valid DER.
+
 ## [0.5.0] - 2026-12-04
 
 ### Added
