@@ -24,7 +24,7 @@ jobs:
     env:
       MCP_PUBLISHER_VERSION: v1.8.16
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Wait until npm shows this version
         # A version npm just accepted can take a few minutes to appear, and the

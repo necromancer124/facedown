@@ -7,6 +7,23 @@ is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-04
+
+### Fixed
+- MCP server: a `FACEDOWN_DIR` the client did not fill in (such as a literal
+  `${workspaceFolder}`) is ignored, with a note in `list_keys`, instead of
+  creating a vault in a folder of that name.
+- `--proxy`: when an allowed site cut its reply short, the program's request
+  waited forever, and `facedown run` could crash on the unhandled error. The
+  program now gets a 502 and the proxy keeps working.
+- `--proxy`: a host certificate that cannot be loaded is now refused with a
+  502 before the tunnel opens, instead of an exception.
+
+### Changed
+- docs/CLIENTS.md: the VS Code setup uses the current `.mcp.json` format
+  (`.vscode/mcp.json` is deprecated) and was tried for real with Copilot.
+  Cursor and Claude Desktop are still to be tried in the apps (#36, #7).
+
 ## [0.5.1] - 2026-12-04
 
 0.5.0 never reached npm: its release run failed on the bug fixed below. 0.5.1

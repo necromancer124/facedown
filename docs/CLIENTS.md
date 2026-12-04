@@ -3,11 +3,10 @@
 `facedown mcp` is a standard MCP server (stdio), so any tool that supports MCP
 can use it. Claude Code has the plugin; this page is for everything else.
 
-> **Status:** the Claude Code setup is tested. For the others, the server side
-> is tested on Windows: started without a shell the way these tools start it,
-> `cmd /c npx -y facedown mcp` answers (about 15 s the first time, while npx
-> downloads it) and uses `FACEDOWN_DIR`, while a plain `"command": "npx"` fails
-> to start. The steps inside each app have **not been tried yet**
+> **Status:** Claude Code is tested. **VS Code (Copilot)** was tried for real
+> on Windows with the Copilot agent bundled in VS Code 1.132: it started
+> `cmd /c npx -y facedown mcp` in the project folder and `list_keys` answered.
+> Cursor and Claude Desktop have **not been tried in the app yet**
 > ([issue #7](https://github.com/necromancer124/facedown/issues/7)). If one
 > works or fails for you, please say so there.
 
@@ -46,25 +45,30 @@ In your project, create `.cursor/mcp.json`:
 
 Then enable the server under *Cursor Settings → MCP*.
 
-## VS Code (Copilot agent mode)
+## VS Code (Copilot)
 
-In your project, create `.vscode/mcp.json`:
+In your project folder, create `.mcp.json` (the same file Claude Code reads):
 
 ```json
 {
-  "servers": {
+  "mcpServers": {
     "facedown": {
       "type": "stdio",
       "command": "cmd",
-      "args": ["/c", "npx", "-y", "facedown", "mcp"],
-      "env": { "FACEDOWN_DIR": "${workspaceFolder}" }
+      "args": ["/c", "npx", "-y", "facedown", "mcp"]
     }
   }
 }
 ```
 
-Start it from the *Start* link that appears above the server in that file, then
-pick the tools in Copilot Chat's agent mode.
+No `FACEDOWN_DIR` is needed: Copilot starts the server in the project folder.
+Do **not** write `"FACEDOWN_DIR": "${workspaceFolder}"` here: Copilot passes
+that text through unchanged (facedown ignores it and says so in `list_keys`).
+The workspace must be trusted (Workspace Trust) for the server to start; manage
+it under *Chat: Open Customizations → MCP Servers*.
+
+The older `.vscode/mcp.json` file (`"servers"` instead of `"mcpServers"`) still
+works for now, but VS Code marks it deprecated (removed in February 2027).
 
 ## Claude Desktop
 

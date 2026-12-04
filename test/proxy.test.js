@@ -157,6 +157,75 @@ test('proxy: plain http carries a key only to localhost, never to the internet',
   }
 });
 
+/** A plain-http request through the proxy; resolves to { status, body }. */
+function plainViaProxy(proxyUrl, target, headers = {}) {
+  const proxy = new URL(proxyUrl);
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: proxy.hostname, port: proxy.port, method: 'GET', path: target, headers }, (r) => {
+      let d = '';
+      r.on('data', (c) => (d += c));
+      r.on('end', () => resolve({ status: r.statusCode, body: d }));
+      r.on('error', reject);
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+test('proxy: a site that cuts its reply short gives the program a 502, not a hang', { timeout: 10_000 }, async () => {
+  // Before: the cut reply was an unhandled rejection. The request waited
+  // forever, and `facedown run` (no global handler) would have crashed.
+  const rejections = [];
+  const onRejection = (e) => rejections.push(e);
+  process.on('unhandledRejection', onRejection);
+  const cut = http.createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain', 'content-length': '1000' });
+    res.write(`partial ${req.headers.authorization}`);
+    setTimeout(() => res.socket.destroy(), 20);
+  });
+  await new Promise((r) => cut.listen(0, '127.0.0.1', r));
+  const p = await startSecretProxy({ secrets: { TOKEN: SECRET }, allow: { TOKEN: ['localhost'] } });
+  try {
+    const ph = p.placeholders.TOKEN;
+    const r = await plainViaProxy(p.url, `http://localhost:${cut.address().port}/`, { authorization: `Bearer ${ph}` });
+    assert.equal(r.status, 502);
+    assert.ok(!r.body.includes(SECRET), r.body);
+    // The proxy keeps working for the next request.
+    const ok = await plainViaProxy(p.url, `http://localhost:${plainPort}/echo`, { authorization: `Bearer ${ph}` });
+    assert.equal(ok.status, 200);
+    assert.deepEqual(rejections, []);
+  } finally {
+    process.off('unhandledRejection', onRejection);
+    await p.close();
+    cut.closeAllConnections();
+    cut.close();
+  }
+});
+
+test('proxy: a host certificate that cannot be loaded is a clear refusal, not a hang', { timeout: 10_000 }, async () => {
+  const real = createAuthority();
+  const broken = { certPem: real.certPem, issue: () => ({ cert: 'not a certificate', key: 'not a key' }) };
+  const p = await startSecretProxy({ secrets: { TOKEN: SECRET }, allow: { TOKEN: ['localhost'] }, authority: broken });
+  try {
+    const proxy = new URL(p.url);
+    const status = await new Promise((resolve, reject) => {
+      const c = http.request({ host: proxy.hostname, port: proxy.port, method: 'CONNECT', path: `localhost:${sitePort}` });
+      c.on('connect', (res, socket) => {
+        socket.destroy();
+        resolve(res.statusCode);
+      });
+      c.on('error', reject);
+      c.end();
+    });
+    assert.equal(status, 502);
+    // Still alive afterwards.
+    const ok = await plainViaProxy(p.url, `http://localhost:${plainPort}/echo`);
+    assert.equal(ok.status, 200);
+  } finally {
+    await p.close();
+  }
+});
+
 test('certs: certificates are valid, signed by the run CA, and name the host', () => {
   const ca = createAuthority();
   const caCert = new X509Certificate(ca.certPem);
