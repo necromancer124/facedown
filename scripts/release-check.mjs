@@ -3,8 +3,8 @@
 //
 //   node scripts/release-check.mjs v1.2.3 [notes-file]
 //
-// Fails unless the tag matches the version in package.json and in both plugin
-// files, and CHANGELOG.md has a section for that version. Writes that section
+// Fails unless the tag matches the version in package.json, plugin.json and
+// server.json, and CHANGELOG.md has a section for that version. Writes that section
 // to notes-file (for the GitHub release).
 
 import fs from 'node:fs';
@@ -22,7 +22,6 @@ export function releaseNotes(tag) {
   const versions = {
     'package.json': JSON.parse(read('package.json')).version,
     '.claude-plugin/plugin.json': JSON.parse(read('.claude-plugin/plugin.json')).version,
-    '.claude-plugin/marketplace.json': JSON.parse(read('.claude-plugin/marketplace.json')).plugins[0].version,
     'server.json': JSON.parse(read('server.json')).version,
     'server.json (npm package)': JSON.parse(read('server.json')).packages[0].version,
   };

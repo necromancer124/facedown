@@ -31,7 +31,6 @@ proof that it was built from this repository, at the tagged commit.
 2. Set it in these places (the tests fail if they differ):
    - `package.json` → `version`
    - `.claude-plugin/plugin.json` → `version`
-   - `.claude-plugin/marketplace.json` → `plugins[0].version`
    - `server.json` → `version` and `packages[0].version` (the MCP Registry listing)
 3. In `CHANGELOG.md`, rename `## [Unreleased]` to `## [X.Y.Z] - YYYY-MM-DD` and
    start a new empty `## [Unreleased]` above it.
@@ -49,6 +48,41 @@ then refuses to
 publish if the tag does not match all three versions or the changelog has no
 section for it. After publishing it creates the GitHub release with that
 changelog section as the notes.
+
+## The `plugin` branch
+
+The Claude plugin directory and our own marketplace
+(`.claude-plugin/marketplace.json`, `"ref": "plugin"`) install the plugin from
+the `plugin` branch, not from `main`. That branch holds only what the plugin
+needs to run: `.claude-plugin/plugin.json`, `.claude/commands/`, `src/`,
+`package.json`, `LICENSE`, `CHANGELOG.md`, `.gitattributes` and a short
+text-only README ([`scripts/plugin-README.md`](../scripts/plugin-README.md)).
+No GIFs, docs, tests or examples, so no file comes near the directory's 5 MiB
+limit, and users only ever get released versions.
+
+- **Automatic.** After npm publish, the release workflow's *Update the plugin
+  branch* job runs `scripts/update-plugin-branch.sh vX.Y.Z`. It builds the
+  file set from the tag with `scripts/build-plugin.mjs --check` and adds one
+  normal commit, `plugin: vX.Y.Z`, on top of the branch. It never force-pushes.
+- **Checked on every PR.** The tests workflow runs
+  `node scripts/build-plugin.mjs --check`: it fails if a plugin file is over
+  5 MiB, a path in `plugin.json` does not resolve, or the MCP server does not
+  start from the built plugin with all six tools.
+- **To add a file the plugin needs at run time,** add it to `PLUGIN_FILES` in
+  `scripts/build-plugin.mjs`.
+- **To repair the branch by hand** (for example if the job failed), from a
+  checkout of the release tag:
+
+  ```bash
+  bash scripts/update-plugin-branch.sh vX.Y.Z
+  ```
+
+The plugin's version comes from `plugin.json` on that branch. The
+marketplace entry deliberately sets no version of its own (Claude Code's docs:
+set it in one place; `plugin.json` wins).
+
+In the Claude plugin directory, the plugin is set up as: repository
+`necromancer124/facedown`, branch or tag `plugin`, plugin path empty.
 
 ## A security fix
 
