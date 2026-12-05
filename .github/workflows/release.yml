@@ -69,6 +69,30 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+  plugin:
+    name: Update the plugin branch
+    needs: publish
+    # Its own job, so a problem here never blocks npm or the GitHub release.
+    # The `plugin` branch holds only what the Claude Code plugin needs (no
+    # GIFs, docs or tests); the plugin directory and our marketplace install
+    # from it. One normal commit per release, never a force-push.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          package-manager-cache: false # no lockfile; nothing to cache
+          node-version: 24
+      - name: Commit this release to the plugin branch
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          bash scripts/update-plugin-branch.sh "$GITHUB_REF_NAME"
+        env:
+          PLUGIN_PUSH_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+
   registry:
     name: MCP Registry
     needs: publish

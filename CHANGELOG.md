@@ -7,6 +7,13 @@ is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Changed
+- The Claude Code plugin now installs from a lean `plugin` branch that holds
+  only what it needs to run (no GIFs, docs or tests). The release workflow
+  adds one commit to it per release, and every PR checks that the plugin files
+  stay under 5 MiB and that the MCP server starts from them. The facedown
+  marketplace points at that branch.
+
 ## [0.5.3] - 2026-12-05
 
 ### Changed

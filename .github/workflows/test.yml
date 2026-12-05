@@ -23,6 +23,8 @@ jobs:
           package-manager-cache: false # no lockfile; nothing to cache
           node-version: ${{ matrix.node }}
       - run: npm test
+      - name: Plugin files (under 5 MiB, server starts from them)
+        run: node scripts/build-plugin.mjs --check
 
   unix:
     name: ${{ matrix.os == 'macos-latest' && 'macOS' || 'Linux' }}, Node ${{ matrix.node }}
@@ -39,3 +41,5 @@ jobs:
           package-manager-cache: false # no lockfile; nothing to cache
           node-version: ${{ matrix.node }}
       - run: npm test
+      - name: Plugin files (under 5 MiB, server starts from them)
+        run: node scripts/build-plugin.mjs --check

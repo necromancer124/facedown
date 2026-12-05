@@ -100,7 +100,11 @@ test('surface: the plugin slash commands exist and the plugin starts the MCP ser
 test('surface: one version everywhere (package.json, plugin, marketplace, changelog)', () => {
   const { version } = JSON.parse(read('package.json'));
   assert.equal(JSON.parse(read('.claude-plugin/plugin.json')).version, version, 'plugin.json version');
-  assert.equal(JSON.parse(read('.claude-plugin/marketplace.json')).plugins[0].version, version, 'marketplace.json version');
+  // The marketplace installs the lean `plugin` branch, and its version comes
+  // from plugin.json there (Claude Code's docs: set the version in one place).
+  const entry = JSON.parse(read('.claude-plugin/marketplace.json')).plugins[0];
+  assert.deepEqual(entry.source, { source: 'github', repo: 'necromancer124/facedown', ref: 'plugin' }, 'marketplace.json installs the plugin branch');
+  assert.equal(entry.version, undefined, 'marketplace.json sets no version of its own (plugin.json wins)');
   const server = JSON.parse(read('server.json'));
   assert.equal(server.version, version, 'server.json version');
   assert.equal(server.packages[0].version, version, 'server.json package version');
