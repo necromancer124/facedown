@@ -7,6 +7,12 @@ is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+## [0.5.3] - 2026-12-05
+
+### Changed
+- README: starts with what facedown is (the opening paragraph about AI
+  agents reading `.env` files is gone). No code changes.
+
 ## [0.5.2] - 2026-12-04
 
 ### Fixed
