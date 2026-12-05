@@ -13,6 +13,8 @@ is in [docs/STABILITY.md](docs/STABILITY.md).
   adds one commit to it per release, and every PR checks that the plugin files
   stay under 5 MiB and that the MCP server starts from them. The facedown
   marketplace points at that branch.
+- The plugin has an icon: `.claude-plugin/icon.png` (1024 px, from
+  `docs/images/icon.svg`, the card from the banner).
 
 ## [0.5.3] - 2026-12-05
 
