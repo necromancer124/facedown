@@ -30,7 +30,7 @@ const out = opt('--out', fs.mkdtempSync(path.join(os.tmpdir(), 'facedown-plugin-
 const check = args.includes('--check');
 
 /** What the plugin needs, relative to the checkout. Folders are copied whole. */
-export const PLUGIN_FILES = ['.gitattributes', '.claude-plugin/plugin.json', '.claude/commands', 'src', 'package.json', 'LICENSE', 'CHANGELOG.md'];
+export const PLUGIN_FILES = ['.gitattributes', '.claude-plugin/plugin.json', '.claude-plugin/icon.png', '.claude/commands', 'src', 'package.json', 'LICENSE', 'CHANGELOG.md'];
 const MAX_FILE = 5 * 1024 * 1024;
 
 const problems = [];

@@ -54,7 +54,7 @@ changelog section as the notes.
 The Claude plugin directory and our own marketplace
 (`.claude-plugin/marketplace.json`, `"ref": "plugin"`) install the plugin from
 the `plugin` branch, not from `main`. That branch holds only what the plugin
-needs to run: `.claude-plugin/plugin.json`, `.claude/commands/`, `src/`,
+needs to run: `.claude-plugin/plugin.json` and `icon.png`, `.claude/commands/`, `src/`,
 `package.json`, `LICENSE`, `CHANGELOG.md`, `.gitattributes` and a short
 text-only README ([`scripts/plugin-README.md`](../scripts/plugin-README.md)).
 No GIFs, docs, tests or examples, so no file comes near the directory's 5 MiB
