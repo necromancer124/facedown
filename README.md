@@ -13,10 +13,6 @@
   <a href="https://glama.ai/mcp/servers/necromancer124/facedown"><img src="https://img.shields.io/badge/Glama-MCP%20server-f97316" alt="facedown MCP server on Glama"></a>
 </p>
 
-AI coding agents read your project files. If your `.env` holds passwords and
-API keys, the AI sees them in plain text, and they end up in chat
-transcripts, logs and sometimes in code.
-
 **facedown** is a `.env` file the AI can **use** but never **read**. It sees
 which secrets exist and what they are for, and it can run your code or call an
 API with them. The real values go straight to your program or to the sites you
