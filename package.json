@@ -1,0 +1,43 @@
+{
+  "name": "facedown",
+  "version": "0.5.3",
+  "mcpName": "io.github.necromancer124/facedown",
+  "description": "A .env file for AI agents: they can use secrets by name but never see the values.",
+  "keywords": [
+    "secrets",
+    "env",
+    "dotenv",
+    "ai",
+    "agents",
+    "mcp",
+    "claude",
+    "security",
+    "redaction"
+  ],
+  "homepage": "https://github.com/necromancer124/facedown#readme",
+  "bugs": {
+    "url": "https://github.com/necromancer124/facedown/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/necromancer124/facedown.git"
+  },
+  "author": "necromancer124",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "facedown": "src/cli.js"
+  },
+  "files": [
+    "src/",
+    "LICENSE",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
