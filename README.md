@@ -10,6 +10,7 @@
   <img src="https://img.shields.io/badge/dependencies-0-0d9488" alt="no dependencies">
   <a href="LICENSE"><img src="https://img.shields.io/github/license/necromancer124/facedown?color=64748b" alt="MIT license"></a>
   <a href="https://registry.modelcontextprotocol.io/v0/servers/io.github.necromancer124%2Ffacedown/versions/latest"><img src="https://img.shields.io/badge/MCP%20Registry-listed-7c3aed" alt="Listed in the official MCP Registry"></a>
+  <a href="https://discord.gg/TmGy8BazWz"><img src="https://img.shields.io/badge/Discord-Necromancer%20Tools-5865F2?logo=discord&logoColor=white" alt="Join the Necromancer Tools Discord"></a>
   <a href="https://glama.ai/mcp/servers/necromancer124/facedown"><img src="https://img.shields.io/badge/Glama-MCP%20server-f97316" alt="facedown MCP server on Glama"></a>
 </p>
 
