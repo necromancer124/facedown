@@ -6,7 +6,7 @@ argument-hint: KEY_NAME host [host...]
 The user wants a facedown key to stop being sent to some websites: $ARGUMENTS
 
 The first word is the key name. The other words are hosts. If the user gave full
-URLs, use only the host part and tell them you did.
+URLs, leave out `https://`. Removing a host also removes its rules with a path.
 
 Call the facedown `allow_hosts` tool with `name` and `remove`. Removing sites
 needs no confirmation.

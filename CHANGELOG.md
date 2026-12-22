@@ -7,6 +7,62 @@ is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
+### Added
+- Allowed sites can have a path: `facedown allow GITHUB_TOKEN
+  api.github.com/repos/me` allows that address and everything below it, for
+  `http_request` and `--proxy`. Whole path parts only, and addresses with `..`
+  or encoded slashes and dots are refused (#20, idea by u/Deynekin).
+- **Every command that gets a key asks you first**, in a window with the exact
+  command, its folder and the AI's reason (`reason`, `--reason`). "Always allow"
+  remembers that exact command for the vault's folder, as part of the
+  encryption. `facedown limit` sets this beforehand: `-- command` allows one,
+  `--none` keeps a key away from all commands, `--any` never asks, `--ask` goes
+  back (#16, #43).
+- The add-key window warns you, and only you, when a value looks wrong (quotes,
+  spaces, a `<placeholder>` left in, an address without its password), and lets
+  you type it again (#43).
+- `facedown run --stdin KEY` and `stdin_key` in `run_with_secrets`: give a
+  program the key as its input, for options like `--password-stdin` (#24).
+
+- FAQ: which tools read a key from their own environment variable (#24).
+- New windows on Windows: sharp at any screen scaling (they were blurry above
+  100%), light or dark like your apps, and each site or command to approve in
+  its own box. They look close to the app that opened them; `facedown theme`
+  picks a look or an accent color.
+
+### Security
+- `facedown check`, `doctor` and the messages after saving no longer say
+  anything about a value: no length, no fingerprint, no "is short".
+- The Windows windows start PowerShell by its full path, so a program with that
+  name in the project folder can't answer for you.
+- Setting a new value for a key whose allowed sites were edited by hand no
+  longer keeps those sites. They were refused for the old value, but came
+  along with the next `facedown set`.
+- The Windows confirmation window fits its text. Long lists of sites were
+  cut off, and `&` was not shown.
+
+### Changed
+- **`facedown run` and `run_with_secrets` need your OK**, also for keys you
+  already have. Scripts that run without a screen or terminal are refused until
+  you allow them with `facedown limit NAME -- command` (or `--any`).
+- **Vault format:** facedown 0.5.3 and older refuse to open a vault that has a
+  site with a path, or a choice about commands (`enc:v3:`). Vaults without
+  them are written as before. See docs/STABILITY.md.
+- The README and `run_with_secrets` say plainly that a program gets the real
+  value, and that facts about it (its length, what it starts with) are not
+  hidden (#12, #43).
+- docs/CLIENTS.md: a table of which apps were really tried.
+- Shorter MCP tool descriptions.
+- The Claude Code plugin now installs from a lean `plugin` branch that holds
+  only what it needs to run (no GIFs, docs or tests). The release workflow
+  adds one commit to it per release, and every PR checks that the plugin files
+  stay under 5 MiB and that the MCP server starts from them. The facedown
+  marketplace points at that branch.
+- The plugin has an icon: `.claude-plugin/icon.png` (1024 px, from
+  `docs/images/icon.svg`, the card from the banner).
+
 ## [0.5.3] - 2026-12-05
 
 ### Changed
