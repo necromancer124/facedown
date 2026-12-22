@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parseDotenv } from './dotenv.js';
 import { FILE_NAME, LEGACY_FILE_NAME } from './format.js';
 import { keyProtection } from './keystore.js';
+import { TOOLS } from './mcp.js';
 import { canPromptInWindow, windowBackend } from './prompt.js';
 import { checkForUpdate, updateCheckEnabled } from './update.js';
 import { MIN_VALUE_LENGTH, Vault, describeAge } from './vault.js';
@@ -172,7 +173,7 @@ export async function runDoctor({ skipNetwork = false, skipMcp = false } = {}) {
   // The MCP server
   if (!skipMcp) {
     const mcp = await probeMcp();
-    if (mcp.ok && mcp.tools.length === 6) ok(`MCP server starts and lists its ${mcp.tools.length} tools`);
+    if (mcp.ok && mcp.tools.length === TOOLS.length) ok(`MCP server starts and lists its ${mcp.tools.length} tools`);
     else if (mcp.ok) warn(`MCP server starts but lists ${mcp.tools.length} tools: ${mcp.tools.join(', ')}`);
     else fail(`MCP server does not start: ${mcp.why}`);
   }

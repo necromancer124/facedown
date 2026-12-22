@@ -47,8 +47,17 @@ Each key's allowed sites (the `# @allow` line) are part of its encryption, so
 editing that line by hand breaks the key on purpose: otherwise anyone who can
 edit the file could send the key to a new site. Undo the edit (your editor's
 undo, or `git checkout .env.facedown`), and change sites with
-`facedown allow NAME site…` or `/allowSite` instead. If the original line is
-lost, set the key again: `facedown set NAME`.
+`facedown allow NAME site…` or `/allowSite` instead. The `# @commands` line
+(`facedown limit`) works the same way. If the original line is lost, set the key
+again: `facedown set NAME`. Its sites start empty then, because the ones in the
+file may not be the ones you approved.
+
+### "invalid host" or "is not encrypted" after going back to an older version
+
+Allowed sites with a path and keys limited to commands are new after 0.5.3.
+Older versions can't check them, so they refuse to open a vault that has one,
+instead of ignoring the limit. Update facedown there, or use the newer version
+to take those rules out (`facedown allow NAME host`, `facedown limit NAME --any`).
 
 ### "the vault is busy: another facedown is saving it"
 
@@ -76,6 +85,40 @@ the key inside your program instead (`process.env.NAME`, `os.environ["NAME"]`),
 use `http_request` for web APIs, or add `--proxy` (`proxy: true`): then the
 command line only gets a placeholder. Mentioning the name as text
 (`echo TOKEN is set`) is fine.
+
+### A tool wants the key as an argument. What now?
+
+Most tools can also read it from an environment variable of their own. Give the
+key that name, and nothing has to be on the command line:
+
+| Tool | Name the key |
+|---|---|
+| `psql`, `pg_dump` | `PGPASSWORD` |
+| `mysql`, `mysqldump` | `MYSQL_PWD` (MySQL calls it deprecated) |
+| `redis-cli` | `REDISCLI_AUTH` |
+| `gh` | `GH_TOKEN` |
+| `aws` | `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` |
+| `sshpass -e` | `SSHPASS` |
+| `restic` | `RESTIC_PASSWORD` |
+| Terraform variables | `TF_VAR_` and the variable's name |
+| OpenAI and Anthropic libraries | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` |
+
+For example: `facedown run --keys PGPASSWORD -- psql -h localhost -U me mydb`.
+
+Others read it from their input. `--stdin KEY` (in `run_with_secrets`:
+`stdin_key`) gives them the key that way:
+
+- `facedown run --stdin REGISTRY_TOKEN -- docker login -u me --password-stdin registry.example.com`
+- `facedown run --stdin GITHUB_TOKEN -- gh auth login --with-token`
+
+These two save the key in their own settings afterwards, where facedown no
+longer protects it. For web APIs, use `http_request` or `--proxy`.
+
+### A key doesn't work. How do I find out why without showing it?
+
+`facedown check NAME` (the AI has `check_key`) says whether it decrypts, how
+long it is, and points out common mistakes: spaces or quotes around it, a
+`<placeholder>` left in, or only the password saved where an address belongs.
 
 ### Why are short values refused?
 

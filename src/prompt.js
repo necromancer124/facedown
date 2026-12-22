@@ -236,23 +236,31 @@ $form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
 $title = New-Object System.Windows.Forms.Label
 $title.Location = New-Object System.Drawing.Point(16, 14)
 $title.Size = New-Object System.Drawing.Size(428, 44)
+$title.UseMnemonic = $false
 $title.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
 $title.Text = $titleText
 
 $info = New-Object System.Windows.Forms.Label
 $info.Location = New-Object System.Drawing.Point(16, 62)
-$info.Size = New-Object System.Drawing.Size(428, 86)
+# As tall as the text needs, so nothing the user approves is ever cut off, and
+# "&" is shown as it is (a command can hold "&&").
+$info.Font = $form.Font # the height below is measured with it
+$info.UseMnemonic = $false
+$info.AutoSize = $true
+$info.MaximumSize = New-Object System.Drawing.Size(428, 0)
 $info.Text = $details
+$extra = [Math]::Max(0, $info.GetPreferredSize((New-Object System.Drawing.Size(428, 0))).Height - 86)
+$form.ClientSize = New-Object System.Drawing.Size(460, (200 + $extra))
 
 $ok = New-Object System.Windows.Forms.Button
 $ok.Text = $okText
-$ok.Location = New-Object System.Drawing.Point(254, 158)
+$ok.Location = New-Object System.Drawing.Point(254, (158 + $extra))
 $ok.Size = New-Object System.Drawing.Size(90, 28)
 $ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
 
 $cancel = New-Object System.Windows.Forms.Button
 $cancel.Text = 'Cancel'
-$cancel.Location = New-Object System.Drawing.Point(354, 158)
+$cancel.Location = New-Object System.Drawing.Point(354, (158 + $extra))
 $cancel.Size = New-Object System.Drawing.Size(90, 28)
 $cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
 
@@ -451,7 +459,9 @@ async function promptWindowZenity(details, timeoutSeconds, { title, note, okText
 }
 
 async function confirmWindowZenity({ title, details, okText, timeoutSeconds }) {
-  const text = `<b>${pango(title)}</b>\n\n${pango(details ?? '')}`;
+  // zenity turns "\n" and the like into characters: keep a command's backslashes as they are.
+  const show = (s) => pango(s).replace(/\\/g, '\\\\');
+  const text = `<b>${show(title)}</b>\n\n${show(details ?? '')}`;
   let res;
   try {
     res = await runZenity([
@@ -503,6 +513,36 @@ export async function confirmNewHosts(name, hosts, { description, forText } = {}
     .filter(Boolean)
     .join('\n');
   return confirmAction({ title, details, okText: 'Allow' });
+}
+
+/** Ask the user to let these commands use a key. Resolves true or false. */
+export function confirmCommands(name, commands, { description, folder } = {}) {
+  return confirmAction({
+    title: commands.length === 1 ? `Let this command use ${name}?` : `Let these ${commands.length} commands use ${name}?`,
+    details: [
+      ...commands,
+      `Runs in: ${folder}`,
+      description ? `${name}: ${description}` : null,
+      'The command gets the real value. A script it starts can be changed later. If you did not ask for this, click Cancel.',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    okText: 'Allow',
+  });
+}
+
+/** Ask the user to let any command use a limited key again. Resolves true or false. */
+export function confirmAnyCommand(name, { description } = {}) {
+  return confirmAction({
+    title: `Let any command use ${name}?`,
+    details: [
+      description ? `${name}: ${description}` : null,
+      'This removes its list of approved commands. If you did not ask for this, click Cancel.',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+    okText: 'Allow',
+  });
 }
 
 /**

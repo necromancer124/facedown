@@ -75,7 +75,7 @@ if (check) {
   if (!script || !fs.existsSync(script)) problems.push(`plugin.json server script not found: ${server?.args?.[0]}`);
 
   // 3. The MCP server starts from the plugin the way Claude Code starts it,
-  //    answers, and has all six tools.
+  //    answers, and has all eight tools.
   if (script && fs.existsSync(script)) {
     const project = fs.mkdtempSync(path.join(os.tmpdir(), 'facedown-plugin-smoke-'));
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'facedown-plugin-home-'));
@@ -104,7 +104,7 @@ if (check) {
     });
     const byId = (id) => replies.find((m) => m.id === id);
     const tools = byId(2)?.result?.tools?.map((t) => t.name).sort() ?? [];
-    const expected = ['add_key', 'allow_hosts', 'http_request', 'list_keys', 'remove_key', 'run_with_secrets'];
+    const expected = ['add_key', 'allow_hosts', 'check_key', 'http_request', 'limit_key', 'list_keys', 'remove_key', 'run_with_secrets'];
     if (byId(1)?.result?.serverInfo?.version !== pkg.version) problems.push(`MCP server did not start or reported the wrong version (${r.stderr?.trim() || r.error?.message || 'no answer'})`);
     if (JSON.stringify(tools) !== JSON.stringify(expected)) problems.push(`MCP tools are [${tools}], expected [${expected}]`);
     const listText = byId(3)?.result?.content?.[0]?.text ?? '';

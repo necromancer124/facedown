@@ -319,7 +319,7 @@ test('cli: doctor checks the setup in plain words, never shows a value, and fail
   // No vault yet: a hint, not a failure.
   let r = run(['doctor']);
   assert.match(r.stdout, /! No vault here/);
-  assert.match(r.stdout, /✔ MCP server starts and lists its 6 tools/);
+  assert.match(r.stdout, /✔ MCP server starts and lists its 8 tools/);
 
   run(['set', 'DOC_KEY', '--stdin'], 'doctor-test-value-123456');
   fs.writeFileSync(path.join(dir, '.env'), 'LEFTOVER=plain-text-value-1\n');
@@ -544,7 +544,7 @@ test('mcp: handshake, tools, run_with_secrets, http_request', async () => {
     child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
 
     const tools = await request('tools/list', {});
-    assert.deepEqual(tools.result.tools.map((t) => t.name).sort(), ['add_key', 'allow_hosts', 'http_request', 'list_keys', 'remove_key', 'run_with_secrets']);
+    assert.deepEqual(tools.result.tools.map((t) => t.name).sort(), ['add_key', 'allow_hosts', 'check_key', 'http_request', 'limit_key', 'list_keys', 'remove_key', 'run_with_secrets']);
     const runTool = tools.result.tools.find((t) => t.name === 'run_with_secrets');
     assert.match(runTool.description, process.platform === 'win32' ? /cmd\.exe/ : /\/bin\/sh/);
     // It states the boundary (#18) and no longer suggests %NAME% in commands (#19).

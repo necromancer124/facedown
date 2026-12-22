@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { formatDoctor, runDoctor } from './doctor.js';
 import { parseDotenv } from './dotenv.js';
-import { FILE_NAME, LEGACY_FILE_NAME } from './format.js';
+import { FILE_NAME, LEGACY_FILE_NAME, normalizeCommands } from './format.js';
 import { serveMcp } from './mcp.js';
 import {
   PromptCancelled,
@@ -11,6 +11,8 @@ import {
   canPromptInTerminal,
   canPromptInWindow,
   confirmAction,
+  confirmAnyCommand,
+  confirmCommands,
   confirmDelete,
   confirmNewHosts,
   describeKeyForPrompt,
@@ -19,10 +21,10 @@ import {
 } from './prompt.js';
 import { MIN_REDACT_LENGTH, describeHits, leakMessage } from './redact.js';
 import { describeUse, startSecretProxy } from './proxy.js';
-import { findKeyExpansions, keyOnCommandLineMessage, runStreaming } from './run.js';
+import { commandText, findKeyExpansions, keyOnCommandLineMessage, runStreaming } from './run.js';
 import { formatUseLog, logRun, readUseLog } from './uselog.js';
 import { EXPORT_FORMAT, MIN_PASSPHRASE_LENGTH, decryptExport, encryptExport } from './transfer.js';
-import { MIN_VALUE_LENGTH, Vault, describeAge, describeAllow, withLock } from './vault.js';
+import { MIN_VALUE_LENGTH, Vault, describeAge, describeAllow, describeCommands, withLock } from './vault.js';
 import {
   blockInsecure,
   checkForUpdate,
@@ -48,17 +50,27 @@ Usage:
   facedown list [--json]                show names, notes and allowed hosts
   facedown rm NAME                      delete a secret (asks you to confirm)
   facedown allow NAME host [host...]    set the hosts a secret may be sent to
-                                         (adding a host asks you to confirm)
+                                         (adding a host asks you to confirm). A
+                                         path narrows it: api.github.com/repos/me
   facedown allow NAME host --for 2h     allow a site for a while only (30m, 2h,
                                          1d...); it stops by itself
   facedown allow NAME --clear           allow no hosts
-  facedown check [NAME...]              test that secrets decrypt; shows length
-                                         and a fingerprint, never the value
-  facedown run --keys A,B [--strict] [--quiet] [--proxy] -- command
+  facedown limit NAME -- command        only approved commands may use this secret:
+                                         approve this one (asks you to confirm)
+  facedown limit NAME --remove -- command   take a command off the list
+  facedown limit NAME --none            no command may use it (web requests only)
+  facedown limit NAME --any             any command may use it again (asks you)
+  facedown check [NAME...]              test that secrets decrypt; shows length,
+                                         a fingerprint and common mistakes, never
+                                         the value
+  facedown run --keys A,B [--stdin KEY] [--strict] [--quiet] [--proxy] -- command
                                          run a command with secrets as env vars.
                                          --keys can be left out in a terminal
                                          (every key is passed); otherwise use
                                          --all-keys to pass every key on purpose.
+                                         --stdin KEY gives the program that key
+                                         as its input, for tools with an option
+                                         like --password-stdin.
                                          --proxy (experimental): the program gets
                                          placeholders; a local proxy puts the real
                                          key only into requests to allowed sites.
@@ -137,8 +149,8 @@ async function cmdSet(args) {
       name,
       describeKeyForPrompt({
         description: description ?? old?.description,
-        allow: allow ?? old?.allow,
-        previousAllow: old ? vault.trustedAllow(name) : [],
+        allow: allow ?? vault.keptAllow(name),
+        previousAllow: vault.keptAllow(name),
         replacing: Boolean(old),
       })
     );
@@ -170,7 +182,8 @@ function cmdList(args) {
     const hosts = k.allow.map((h) => (k.temporary[h] ? describeAllow([`${h}@${Date.parse(k.temporary[h]) / 1000}`]) : h));
     const allow = hosts.length ? `  [allowed: ${hosts.join(', ')}]` : '';
     const age = k.set ? `  (set ${describeAge(k.set)})` : '';
-    console.log(`${k.name.padEnd(width)}  ${k.description || '-'}${allow}${age}`);
+    const only = k.commands ? `  [${describeCommands(k.commands)}]` : '';
+    console.log(`${k.name.padEnd(width)}  ${k.description || '-'}${allow}${only}${age}`);
   }
 }
 
@@ -182,6 +195,7 @@ async function cmdRun(args) {
   const options = args.slice(0, split);
   const argv = args.slice(split + 1);
   const keysText = takeOption(options, '--keys');
+  const stdinKey = takeOption(options, '--stdin');
   const allKeys = takeFlag(options, '--all-keys');
   const strict = takeFlag(options, '--strict') || process.env.FACEDOWN_STRICT === '1';
   const quiet = takeFlag(options, '--quiet');
@@ -190,8 +204,10 @@ async function cmdRun(args) {
   if (keysText !== undefined && allKeys) throw new Error('use either --keys or --all-keys, not both');
 
   const vault = Vault.open();
-  const names = keysText !== undefined ? keysText.split(',').map((k) => k.trim()).filter(Boolean) : undefined;
+  let names = keysText !== undefined ? keysText.split(',').map((k) => k.trim()).filter(Boolean) : undefined;
   if (keysText !== undefined && !names.length) throw new Error('--keys needs at least one key name');
+  // With only --stdin KEY, the program gets that one key and nothing in its environment.
+  if (!names && !allKeys && stdinKey !== undefined) names = [];
   // Without a terminal (usually an AI running the command), the program must
   // only get the keys it needs: no silent "every secret".
   if (!names && !allKeys && vault.entries.size && !canPromptInTerminal()) {
@@ -201,13 +217,24 @@ async function cmdRun(args) {
         'To give it every key on purpose, use --all-keys.'
     );
   }
+  // Keys limited to approved commands (#16): one asked for by name is refused,
+  // "every key" means every key this command may have.
+  const text = commandText(argv);
+  if (!names) {
+    const all = [...vault.entries.keys()];
+    names = all.filter((n) => vault.commandAllowed(n, text, process.cwd()));
+    const left = all.filter((n) => !names.includes(n));
+    if (left.length && !quiet) console.error(`facedown: not passed, because this command is not approved for it: ${left.join(', ')}`);
+  }
+  const needed = [...new Set(stdinKey === undefined ? names : [...names, stdinKey])];
+  vault.checkCommand(needed, text, process.cwd());
   // A key expanded onto a command line is visible to other programs (#19).
   // With --proxy the command line only ever holds a placeholder.
   if (!useProxy) {
-    const hits = findKeyExpansions(argv.join(' '), names ?? [...vault.entries.keys()]);
+    const hits = findKeyExpansions(argv.join(' '), needed);
     if (hits.length) throw new Error(keyOnCommandLineMessage(hits));
   }
-  const secrets = vault.reveal(names);
+  const secrets = vault.reveal(needed);
   let proxy = null;
   if (useProxy) {
     const allow = Object.fromEntries(Object.keys(secrets).map((n) => [n, vault.trustedAllow(n)]));
@@ -218,7 +245,10 @@ async function cmdRun(args) {
   }
   let result;
   try {
-    result = await runStreaming(argv, secrets, { env: proxy?.env });
+    result = await runStreaming(argv, secrets, {
+      env: proxy?.env ?? Object.fromEntries(names.map((n) => [n, secrets[n]])),
+      stdin: stdinKey === undefined ? undefined : (proxy?.placeholders ?? secrets)[stdinKey],
+    });
   } finally {
     await proxy?.close();
   }
@@ -239,6 +269,48 @@ async function cmdRun(args) {
   } else if (message && !quiet) {
     console.error(message);
   }
+}
+
+/** `facedown limit`: which commands may use a key (#16). */
+async function cmdLimit(args) {
+  const usage = 'usage: facedown limit NAME -- command   (or --remove -- command, --none, --any)';
+  const split = args.indexOf('--');
+  const options = split === -1 ? args : args.slice(0, split);
+  const argv = split === -1 ? [] : args.slice(split + 1);
+  const none = takeFlag(options, '--none');
+  const any = takeFlag(options, '--any');
+  const remove = takeFlag(options, '--remove');
+  const [name, extra] = options;
+  const ways = [none, any, argv.length > 0].filter(Boolean).length;
+  if (!name || extra !== undefined || ways !== 1 || (remove && !argv.length)) throw new Error(usage);
+
+  const vault = Vault.open();
+  if (!vault.has(name)) throw new Error(`no key named ${name}`);
+  const { description, commands: current } = vault.entries.get(name);
+  const [command] = argv.length ? normalizeCommands([commandText(argv)]) : [];
+  let next;
+  let ok = true;
+  const asking = () => canPromptInWindow() && console.error('A confirmation window opened on your screen.');
+  if (none) next = [];
+  else if (any) {
+    next = null;
+    if (current) {
+      asking();
+      ok = await confirmAnyCommand(name, { description });
+    }
+  } else if (remove) {
+    if (!current?.includes(command)) throw new Error(`${name} has no approved command ${JSON.stringify(command)}`);
+    next = current.filter((c) => c !== command);
+  } else {
+    next = [...(current ?? []), command];
+    if (!current?.includes(command)) {
+      asking();
+      ok = await confirmCommands(name, [command], { description, folder: path.dirname(vault.file) });
+    }
+  }
+  if (!ok) throw new PromptCancelled('not approved, nothing changed');
+  vault.setCommands(name, next);
+  console.log(`${name}: ${describeCommands(vault.entries.get(name).commands)}`);
 }
 
 /** "30m", "2h", "1d" or a number of minutes -> minutes (at most 30 days). */
@@ -418,7 +490,7 @@ function cmdMigrate() {
   console.log(`Renamed ${file} to ${FILE_NAME}. Nothing else changes: same secrets, same key.`);
 }
 
-const VAULT_COMMANDS = ['set', 'list', 'ls', 'rm', 'remove', 'allow', 'check', 'run', 'export', 'import'];
+const VAULT_COMMANDS = ['set', 'list', 'ls', 'rm', 'remove', 'allow', 'limit', 'check', 'run', 'export', 'import'];
 /** Commands that hand secrets to something: these stop under FACEDOWN_BLOCK_INSECURE=1. */
 const SECRET_COMMANDS = ['run', 'export'];
 
@@ -503,6 +575,9 @@ async function main() {
       console.log(now.length ? `${name} may be sent to: ${describeAllow(now)}` : `${name} may not be sent to any host.`);
       break;
     }
+    case 'limit':
+      await cmdLimit(args);
+      break;
     case 'check': {
       const vault = Vault.open();
       const names = args.length ? args : [...vault.entries.keys()];
@@ -515,6 +590,7 @@ async function main() {
           const setAt = vault.entries.get(name)?.setAt;
           const age = setAt ? `  set ${describeAge(setAt)}` : '';
           console.log(`${name.padEnd(width)}  ok      length ${info.length}  fingerprint ${info.fingerprint}${age}${short}`);
+          for (const hint of info.hints) console.log(`${' '.repeat(width)}  note    the value ${hint}`);
         } catch (err) {
           console.log(`${name.padEnd(width)}  FAILED  ${err.message}`);
           process.exitCode = 1;

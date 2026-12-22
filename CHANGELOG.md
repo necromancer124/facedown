@@ -7,7 +7,39 @@ is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+### Added
+- Allowed sites can have a path: `facedown allow GITHUB_TOKEN
+  api.github.com/repos/me` allows that address and everything below it, for
+  `http_request` and `--proxy`. Whole path parts only, and addresses with `..`
+  or encoded slashes and dots are refused (#20, idea by u/Deynekin).
+- `facedown limit NAME -- command` and the `limit_key` tool: only approved
+  commands may use a key, in the vault's folder. `--none` keeps a key away from
+  every command. Approving one asks you in a window, and the list is part of
+  the encryption (#16).
+- `facedown run --stdin KEY` and `stdin_key` in `run_with_secrets`: give a
+  program the key as its input, for options like `--password-stdin` (#24).
+- `check_key` tool, and hints in `facedown check`: common mistakes in a value
+  (quotes, spaces, a `<placeholder>` left in, an address without a password),
+  without showing it (#43).
+- FAQ: which tools read a key from their own environment variable (#24).
+
+### Security
+- Setting a new value for a key whose allowed sites were edited by hand no
+  longer keeps those sites. They were refused for the old value, but came
+  along with the next `facedown set`.
+- The Windows confirmation window grows with its text. Long lists of sites were
+  cut off, and `&` was not shown.
+
 ### Changed
+- **Vault format:** facedown 0.5.3 and older refuse to open a vault that has a
+  site with a path, or a key limited to commands (`enc:v3:`). Vaults without
+  them are written as before. See docs/STABILITY.md.
+- The README and `run_with_secrets` say plainly that a program gets the real
+  value, and that facts about it (its length, what it starts with) are not
+  hidden (#12, #43).
+- docs/CLIENTS.md: a table of which apps were really tried.
+- Shorter MCP tool descriptions, so the two new tools and the new arguments add
+  little to what an agent loads.
 - The Claude Code plugin now installs from a lean `plugin` branch that holds
   only what it needs to run (no GIFs, docs or tests). The release workflow
   adds one commit to it per release, and every PR checks that the plugin files

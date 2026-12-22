@@ -14,10 +14,14 @@
   <a href="https://glama.ai/mcp/servers/necromancer124/facedown"><img src="https://img.shields.io/badge/Glama-MCP%20server-f97316" alt="facedown MCP server on Glama"></a>
 </p>
 
-**facedown** is a `.env` file the AI can **use** but never **read**. It sees
-which secrets exist and what they are for, and it can run your code or call an
-API with them. The real values go straight to your program or to the sites you
-allowed, never to the AI.
+**facedown** is a `.env` file the AI can **use** without being shown what's in
+it. It sees which secrets exist and what they are for, and it can run your code
+or call an API with them. The real values go to your program or to the sites
+you allowed, and are hidden in whatever comes back to the AI.
+
+A program you run this way does get the real value, so run only programs you
+trust with it. For web APIs, `--proxy` gives the program a placeholder instead
+([what it protects, and what it does not](#what-it-protects-and-what-it-does-not)).
 
 ```
 You:     /addKey GITHUB_TOKEN token for the GitHub API
@@ -85,8 +89,9 @@ DB_PASSWORD=enc:v2:Lw91…
 - **Logs show the key name, not the value.** If a program prints a secret it
   comes out as `***GITHUB_TOKEN***`, also when it was base64, hex or URL
   encoded first.
-- **You approve the risky steps.** Typing a value, allowing a new site and
-  deleting a secret all happen in a window on your screen.
+- **You approve the risky steps.** Typing a value, allowing a new site,
+  approving a command for a limited key and deleting a secret all happen in a
+  window on your screen.
 
 ## Install
 
@@ -212,14 +217,25 @@ so if it writes the key to a file or sends it somewhere, facedown doesn't stop
 that; run only programs you'd trust with the key. (A test shows this limit with
 a fake token. With `--proxy`, the program only ever has a placeholder.)
 
+Some tools read a secret from their input instead, with an option like
+`--password-stdin`. `--stdin` gives the program one key that way, and does not
+put it in the environment:
+
+```bash
+facedown run --stdin REGISTRY_TOKEN -- docker login -u me --password-stdin registry.example.com
+```
+
+(`facedown set NAME --stdin` is something else: it saves a value into the vault.)
+
 | Command | What it does |
 |---|---|
 | `facedown init` | Create a `.env.facedown` vault in this folder (`set` does it for you) |
 | `facedown set NAME` | Add or replace a secret (`--desc`, `--allow`, `--stdin`) |
 | `facedown list` | Names, notes and allowed sites (`--json`) |
-| `facedown check` | Confirms each secret decrypts; shows length and a fingerprint |
+| `facedown check` | Confirms each secret decrypts; shows length, a fingerprint and common mistakes (quotes around it, a `<placeholder>` left in) |
 | `facedown run --keys A,B -- cmd` | Run a command with those secrets as environment variables |
 | `facedown allow NAME site…` | Set the allowed sites (adding one asks you first) |
+| `facedown limit NAME -- cmd` | Only approved commands may use this secret (approving one asks you first) |
 | `facedown rm NAME` | Delete a secret (asks you first) |
 | `facedown export FILE` / `import FILE` | Move a vault to another computer, with a passphrase |
 | `facedown import .env` | Move the keys of a plain `.env` file into the vault |
@@ -257,6 +273,10 @@ facedown allow GITHUB_TOKEN api.github.com
 
 - `allow` sets the whole list, so name every site you want.
 - `*.github.com` covers every subdomain (not `github.com` itself).
+- A path narrows it: `api.github.com/repos/me` allows that address and
+  everything below it, but not `/repos/me2` or `/gists`. Upper and lower case
+  count. Addresses that try to climb out (`..`, encoded slashes and dots) are
+  refused.
 - `facedown allow NAME api.github.com --for 2h` allows a site for a while
   only (`30m`, `2h`, `1d`, up to 30 days); it stops by itself. Good when a key
   is needed for one task. The end time is part of the encryption too, so it
@@ -271,6 +291,28 @@ facedown allow GITHUB_TOKEN api.github.com
   marked `NEW` there.
 - The list is protected by the encryption: if someone adds a site by editing
   `.env.facedown` by hand, that key stops working instead of being sent there.
+
+### Approved commands
+
+A key can be limited to the commands that need it:
+
+```bash
+facedown limit DB_PASSWORD -- npm run migrate
+```
+
+You approve the command in a window, which shows the exact text and the folder.
+From then on, `run` and `run_with_secrets` give the key only to that command,
+written exactly the same and run in the vault's folder.
+
+- Run it again to approve another command; `--remove -- command` takes one off.
+- `facedown limit NAME --none`: no command gets it. Use this for a key that is
+  only meant for `http_request`.
+- `facedown limit NAME --any` lifts the limit (asks you first).
+- The list is part of the encryption, like the allowed sites: editing it by
+  hand breaks the key.
+
+This prevents accidents, it is not a sandbox. `npm run migrate` runs whatever
+`package.json` says, and an AI that can edit your files can change that.
 
 ### Moving to another computer
 
@@ -331,8 +373,8 @@ Limits:
   Node 24 `fetch`, Python (`requests`, including sessions, streaming and
   chunked uploads, and `urllib`), curl (also curl on Windows).
   Node 20 and 22's built-in `fetch` ignore proxy settings.
-- Experimental: tell us what works and what doesn't
-  ([#23](https://github.com/necromancer124/facedown/issues/23)).
+- Experimental: tell us what works and what doesn't in a
+  [new issue](https://github.com/necromancer124/facedown/issues).
 
 The idea came from a discussion with
 [u/Deynekin](https://www.reddit.com/user/Deynekin/) on r/mcp.
@@ -358,7 +400,7 @@ it (setup for Cursor, VS Code and Claude Desktop: [docs/CLIENTS.md](docs/CLIENTS
 claude mcp add facedown -- facedown mcp
 ```
 
-The agent gets six tools:
+The agent gets eight tools:
 
 | Tool | What it does |
 |------|--------------|
@@ -367,6 +409,8 @@ The agent gets six tools:
 | `run_with_secrets` | Runs a command with the chosen keys as environment variables (in `cmd.exe` on Windows, so `%NAME%`). Output is cleaned. The command also gets the AI app's own environment variables, which facedown does not hide. |
 | `http_request` | Sends a web request with `{{KEY_NAME}}` filled in. Only to allowed sites, HTTPS only, redirects not followed, response cleaned. |
 | `allow_hosts` | Adds or removes allowed sites. Adding opens a confirmation window; nothing changes unless **you** click Allow. |
+| `limit_key` | Limits a key to approved commands. Approving one opens a confirmation window. |
+| `check_key` | Says what may be wrong with a key that doesn't work (length, quotes around it, a `<placeholder>` left in), so the agent needs no script of its own for that. |
 | `remove_key` | Deletes a secret. Opens a confirmation window; nothing is deleted unless **you** click Delete. |
 
 If you open this repo itself in Claude Code, `.mcp.json` and
@@ -403,6 +447,12 @@ real barrier.
 
 Other limits:
 
+- **Facts about a value are not hidden, only the value.** A program can print
+  how long a key is, or whether it starts with `a`. Asked often enough, such
+  questions give away the whole value
+  ([#43](https://github.com/necromancer124/facedown/issues/43)). For a key that
+  matters, use `facedown limit`, or `--none` and `http_request`. `facedown log`
+  shows which commands got a key.
 - Values must be at least 8 characters. Hiding a short value gives it away
   (`test` masked inside `testing` shows what it is), so shorter ones are
   refused unless `--allow-short` is given. Only use that for things that
@@ -492,7 +542,9 @@ is in [docs/STABILITY.md](docs/STABILITY.md); every change is in
 ## Roadmap
 
 - `login` tool: fill a username and password into a browser form
-- "This key may only be used by this command" rules for `run_with_secrets`
+  ([#15](https://github.com/necromancer124/facedown/issues/15))
+- `{{file:KEY}}`: hand a key to tools that want a file
+  ([#24](https://github.com/necromancer124/facedown/issues/24))
 
 ## License
 

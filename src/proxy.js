@@ -25,7 +25,7 @@ import path from 'node:path';
 import tls from 'node:tls';
 import { createAuthority } from './certs.js';
 import { createRedactor } from './redact.js';
-import { hostAllowed } from './vault.js';
+import { hostAllowed, siteAllowed } from './vault.js';
 
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
 const MAX_BODY = 20 * 1024 * 1024;
@@ -78,11 +78,16 @@ export async function startSecretProxy({ secrets, allow, upstreamCa, authority =
   }
   const used = {}; // NAME -> { host: count }
 
-  /** Keys whose real value may go to this host (over this scheme). */
-  function keysFor(host, secure) {
+  /**
+   * Keys whose real value may go to this host (over this scheme). With
+   * `urlPath`: to exactly that address. Without: to some path on the host.
+   */
+  function keysFor(host, secure, urlPath) {
     const h = host.toLowerCase().replace(/^\[|\]$/g, '');
     if (!secure && !LOOPBACK.has(h)) return []; // never send a key over plain http to the internet
-    return Object.keys(secrets).filter((name) => hostAllowed(allow[name] ?? [], h));
+    return Object.keys(secrets).filter((name) =>
+      urlPath === undefined ? hostAllowed(allow[name] ?? [], h) : siteAllowed(allow[name] ?? [], h, urlPath)
+    );
   }
 
   function swapIn(text, names, host) {
@@ -116,7 +121,8 @@ export async function startSecretProxy({ secrets, allow, upstreamCa, authority =
       res.end(`facedown proxy: ${swapOut(String(err?.message ?? err))}\n`);
     };
     try {
-      const names = keysFor(host, secure);
+      const pathPart = req.url.startsWith('http') ? new URL(req.url).pathname + new URL(req.url).search : req.url;
+      const names = keysFor(host, secure, pathPart);
       let body = await readBody(req);
       for (const name of names) {
         const before = body.length;
@@ -136,7 +142,6 @@ export async function startSecretProxy({ secrets, allow, upstreamCa, authority =
       headers['accept-encoding'] = 'identity'; // so the response can be checked
       headers['content-length'] = String(body.length);
 
-      const pathPart = req.url.startsWith('http') ? new URL(req.url).pathname + new URL(req.url).search : req.url;
       const upstream = (secure ? https : http).request({
         host: host.replace(/^\[|\]$/g, ''),
         port,

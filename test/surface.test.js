@@ -33,8 +33,9 @@ const COMMANDS = {
   rm: [],
   remove: [],
   allow: ['--clear', '--for'],
+  limit: ['--remove', '--none', '--any'],
   check: [],
-  run: ['--keys', '--all-keys', '--strict', '--quiet', '--proxy'],
+  run: ['--keys', '--stdin', '--all-keys', '--strict', '--quiet', '--proxy'],
   export: [],
   import: ['--keep'],
   migrate: [],
@@ -47,10 +48,12 @@ const COMMANDS = {
 const TOOLS = {
   list_keys: { required: [], optional: [] },
   add_key: { required: ['name'], optional: ['description', 'allow'] },
-  run_with_secrets: { required: ['command', 'keys'], optional: ['cwd', 'timeout_seconds', 'proxy'] },
+  run_with_secrets: { required: ['command', 'keys'], optional: ['cwd', 'timeout_seconds', 'stdin_key', 'proxy'] },
   http_request: { required: ['url'], optional: ['method', 'headers', 'body'] },
   remove_key: { required: ['name'], optional: [] },
   allow_hosts: { required: ['name'], optional: ['add', 'remove', 'minutes'] },
+  limit_key: { required: ['name'], optional: ['add', 'remove', 'mode'] },
+  check_key: { required: ['name'], optional: [] },
 };
 
 const SLASH_COMMANDS = ['addKey', 'keys', 'removeKey', 'allowSite', 'removeSite'];

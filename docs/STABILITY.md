@@ -21,18 +21,27 @@ page disappears by accident.
 # facedown vault v1 id=<vault id>
 
 # @desc what the secret is for
-# @allow api.example.com,*.example.org
-NAME=enc:v2:<base64url>
+# @allow api.example.com,*.example.org,api.example.net/v1/me
+# @commands ["npm run migrate"]
+NAME=enc:v3:<base64url>
 ```
 
 - The header line `# facedown vault v1 id=…` (older files say `blind-env`
   instead of `facedown`; they keep opening).
-- `# @desc`, `# @allow` and `# @set` lines belong to the key on the next line.
-  An allowed site may end in `@<unix seconds>`: allowed until then
-  (`facedown allow --for`). `# @set` is when the value was last set.
-- Values `enc:v1:` (old, allowed sites not protected) and `enc:v2:` (allowed
-  sites are part of the encryption). New values are always written as the
-  newest format; older ones keep opening.
+- `# @desc`, `# @allow`, `# @commands` and `# @set` lines belong to the key on
+  the next line. `# @set` is when the value was last set.
+- An allowed site is `host[/path][@<unix seconds>]`. A path allows that address
+  and everything below it, in whole parts (`/v1/me` does not cover `/v1/me2`),
+  and upper and lower case count. The number is an end time
+  (`facedown allow --for`).
+- `# @commands` is a JSON list of the only commands that may use the key; `[]`
+  means none. Without the line, any command may.
+- Values `enc:v1:` (old, allowed sites not protected), `enc:v2:` (allowed sites
+  are part of the encryption) and `enc:v3:` (allowed sites and commands are).
+  A key is written as `v3` only when it is limited to commands, otherwise as
+  `v2`. Older formats keep opening.
+- **Older versions:** facedown 0.5.3 and earlier refuse to open a vault that
+  has a site with a path or an `enc:v3:` key. They never ignore the limit.
 - The legacy file name `.aienv` keeps being found and read.
 - The unlock key lives in `~/.facedown/keys/<vault id>.key` (keys in
   `~/.blind-env/keys/` are copied there on first use).
@@ -52,8 +61,9 @@ NAME=enc:v2:<base64url>
 | `facedown list` (also `ls`) | `--json` |
 | `facedown rm NAME` (also `remove`) | |
 | `facedown allow NAME host…` | `--clear`, `--for` |
+| `facedown limit NAME -- command` | `--remove`, `--none`, `--any` |
 | `facedown check [NAME…]` | |
-| `facedown run -- command` | `--keys`, `--all-keys`, `--strict`, `--quiet`, `--proxy` (experimental) |
+| `facedown run -- command` | `--keys`, `--all-keys`, `--stdin`, `--strict`, `--quiet`, `--proxy` (experimental) |
 | `facedown export FILE` | |
 | `facedown import FILE` (an export, or a `.env` file) | `--keep` |
 | `facedown migrate` | |
@@ -63,7 +73,8 @@ NAME=enc:v2:<base64url>
 | `facedown help`, `--version` | |
 
 - `list --json` prints an array of `{ "name", "description", "allow",
-  "temporary", "set" }`. Fields may be added, never removed or renamed.
+  "temporary", "commands", "set" }`. Fields may be added, never removed or
+  renamed. `commands` is `null` when any command may use the key.
 - `log --json` prints an array of `{ "t", "key", "via", "host"?, "command"?,
   "count"? }`, newest first. The log is `~/.facedown/use-log.jsonl`.
 - Exit codes: `0` success, `1` error or cancelled, `97` a secret was printed
@@ -82,10 +93,12 @@ decrypts a secret value.
 |---|---|
 | `list_keys` | none |
 | `add_key` | **`name`**, `description`, `allow` |
-| `run_with_secrets` | **`command`**, **`keys`**, `cwd`, `timeout_seconds`, `proxy` (experimental) |
+| `run_with_secrets` | **`command`**, **`keys`**, `cwd`, `timeout_seconds`, `stdin_key`, `proxy` (experimental) |
 | `http_request` | **`url`**, `method`, `headers`, `body` |
 | `remove_key` | **`name`** |
 | `allow_hosts` | **`name`**, `add`, `remove`, `minutes` |
+| `limit_key` | **`name`**, `add`, `remove`, `mode` |
+| `check_key` | **`name`** |
 
 Placeholders in `http_request` keep the form `{{KEY_NAME}}`. The text a tool
 returns is for the agent to read, not for a program to parse, and may be

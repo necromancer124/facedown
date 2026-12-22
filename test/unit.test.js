@@ -67,9 +67,9 @@ test('format: round trip keeps names, notes, hosts, end times and the last-set d
     entries: new Map([
       [
         'A_KEY',
-        { name: 'A_KEY', sealed: 'enc:v1:AAAA', description: 'first key', allow: ['a.com', '*.b.com', 'c.com@1999999999'], setAt: '2026-11-25T10:00:00Z' },
+        { name: 'A_KEY', sealed: 'enc:v1:AAAA', description: 'first key', allow: ['a.com', '*.b.com', 'c.com@1999999999'], commands: null, setAt: '2026-11-25T10:00:00Z' },
       ],
-      ['B_KEY', { name: 'B_KEY', sealed: 'enc:v1:BBBB', description: '', allow: [], setAt: null }],
+      ['B_KEY', { name: 'B_KEY', sealed: 'enc:v1:BBBB', description: '', allow: [], commands: null, setAt: null }],
     ]),
   };
   const again = parseVault(serializeVault(vault));
@@ -139,8 +139,8 @@ test('vault: set, list, reveal, remove; the file never contains the value', () =
   assert.deepEqual(
     listed.map(({ set, ...rest }) => rest),
     [
-      { name: 'DB_PASSWORD', description: 'local db', allow: ['localhost'], temporary: {} },
-      { name: 'API_KEY', description: '', allow: [], temporary: {} },
+      { name: 'DB_PASSWORD', description: 'local db', allow: ['localhost'], temporary: {}, commands: null },
+      { name: 'API_KEY', description: '', allow: [], temporary: {}, commands: null },
     ]
   );
   for (const k of listed) assert.ok(Math.abs(Date.now() - Date.parse(k.set)) < 60_000, 'the last-set date is recorded');
