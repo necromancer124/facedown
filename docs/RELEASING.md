@@ -49,6 +49,19 @@ publish if the tag does not match all three versions or the changelog has no
 section for it. After publishing it creates the GitHub release with that
 changelog section as the notes.
 
+### When GitHub has no free Mac
+
+The macOS tests can wait a long time for a machine, and are cancelled if none
+comes free. First re-run them. If that doesn't help and the same code already
+passed on a Mac, publish the existing tag without them:
+
+```bash
+gh workflow run release.yml -f tag=vX.Y.Z
+```
+
+The Windows and Linux tests still have to pass. Never use this when a macOS
+test failed.
+
 ## The `plugin` branch
 
 The Claude plugin directory and our own marketplace

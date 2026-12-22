@@ -4,10 +4,22 @@ name: release
 # provenance (the npm page shows it was built here, from this commit) and
 # creates the GitHub release with the notes from CHANGELOG.md.
 # How to make a release: docs/RELEASING.md.
+#
+# By hand (Actions -> release -> Run workflow): publishes a tag that already
+# exists, without the macOS tests. Only for when GitHub has no free Mac.
 
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing tag to publish WITHOUT the macOS tests, like v1.2.3'
+        required: true
+        type: string
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
 
 permissions:
   contents: read
@@ -22,10 +34,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["windows-latest", "ubuntu-latest"]' || '["windows-latest", "macos-latest", "ubuntu-latest"]') }}
         node: [20, 22, 24]
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
       - uses: actions/setup-node@v7
         with:
           package-manager-cache: false # no lockfile; nothing to cache
@@ -42,6 +56,8 @@ jobs:
       id-token: write # npm trusted publishing and provenance
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
       - uses: actions/setup-node@v7
         with:
           package-manager-cache: false # no lockfile; nothing to cache
@@ -52,7 +68,7 @@ jobs:
       - run: npm install -g npm@^11.5.1
 
       - name: Check the tag, versions and changelog
-        run: node scripts/release-check.mjs "$GITHUB_REF_NAME" release-notes.md
+        run: node scripts/release-check.mjs "$TAG" release-notes.md
 
       - name: Check what goes into the package
         run: npm pack --dry-run
@@ -65,7 +81,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: GitHub release
-        run: gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes-file release-notes.md --verify-tag
+        run: gh release create "$TAG" --title "$TAG" --notes-file release-notes.md --verify-tag
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -81,6 +97,8 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.tag || github.ref_name }}
       - uses: actions/setup-node@v7
         with:
           package-manager-cache: false # no lockfile; nothing to cache
@@ -89,7 +107,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
-          bash scripts/update-plugin-branch.sh "$GITHUB_REF_NAME"
+          bash scripts/update-plugin-branch.sh "$TAG"
         env:
           PLUGIN_PUSH_URL: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
 
