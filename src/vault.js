@@ -1,18 +1,23 @@
-import { createHmac } from 'node:crypto';
+
 import fs from 'node:fs';
 import path from 'node:path';
-import { isLegacy, newMasterKey, newVaultId, open, seal } from './crypto.js';
+import { hasSealedCommands, isLegacy, newMasterKey, newVaultId, open, seal } from './crypto.js';
 import {
   FILE_NAME,
   LEGACY_FILE_NAME,
   NAME_RE,
   cleanDescription,
+  normalizeCommands,
   normalizeHosts,
   parseVault,
+  pathUnder,
   ruleActive,
   serializeVault,
+  siteCovers,
   splitRule,
+  splitSite,
 } from './format.js';
+
 import { loadKey, saveKey } from './keystore.js';
 
 /**
@@ -20,6 +25,9 @@ import { loadKey, saveKey } from './keystore.js';
  * in output gives it away: "test" masked inside "testing" shows what it is.
  */
 export const MIN_VALUE_LENGTH = 8;
+
+/** In a key's command list: every command, without asking (the user's choice). */
+export const ANY_COMMAND = '*';
 
 // Saving is read-modify-write. The MCP server and the CLI can both save at the
 // same moment (add_key waiting on its window while "facedown set" runs in a
@@ -223,10 +231,12 @@ export class Vault {
    * Names, descriptions, allowed hosts and when each value was last set.
    * Never values. `temporary` maps a host allowed for a limited time to the
    * moment it stops (ISO); `set` is when the value was last set, or null if
-   * unknown (keys saved before facedown recorded it).
+   * unknown (keys saved before facedown recorded it). `commands` is null when
+   * every command asks the user; otherwise the ones that don't have to ask
+   * (["*"] = all of them), or [] when no command may use the key at all.
    */
   list() {
-    return [...this.entries.values()].map(({ name, description, setAt }) => {
+    return [...this.entries.values()].map(({ name, description, commands, setAt }) => {
       const rules = this.trustedAllow(name);
       const temporary = {};
       for (const r of rules) {
@@ -238,6 +248,7 @@ export class Vault {
         description,
         allow: rules.map((r) => splitRule(r).host),
         temporary,
+        commands: commands ?? null,
         set: setAt ?? null,
       };
     });
@@ -259,7 +270,7 @@ export class Vault {
     if (typeof value !== 'string' || value.length === 0) throw new Error('the value is empty');
     if (value.length < MIN_VALUE_LENGTH && !allowShort) {
       const err = new Error(
-        `${name} is only ${value.length} characters. Values shorter than ${MIN_VALUE_LENGTH} cannot be hidden ` +
+        `the value of ${name} is too short. Values shorter than ${MIN_VALUE_LENGTH} characters cannot be hidden ` +
           'safely in output (the hiding itself gives them away). Use a longer value, or if it really is short ' +
           `(like a PIN), run "facedown set ${name} --allow-short" in a terminal.`
       );
@@ -268,14 +279,19 @@ export class Vault {
     }
     this._update(() => {
       const old = this.entries.get(name);
-      // A legacy (v1) entry's hosts were never protected, so they are not carried over.
-      const keptAllow = old && !isLegacy(old.sealed) ? old.allow : [];
-      const finalAllow = allow !== undefined ? normalizeHosts(allow) : keptAllow;
+      // Sites and commands carry over to the new value only if they are really
+      // the ones the user approved: a legacy (v1) entry's hosts were never
+      // protected, and an entry that no longer decrypts was edited by hand.
+      const intact = this._intact(name);
+      const finalAllow = allow !== undefined ? normalizeHosts(allow) : intact ? old.allow : [];
+      // Someone may have removed the limit by hand: then no command, until the user says so.
+      const commands = intact ? old.commands : old && hasSealedCommands(old.sealed) ? [] : null;
       this.entries.set(name, {
         name,
-        sealed: seal(this.key(), this.id, name, value, finalAllow),
+        sealed: seal(this.key(), this.id, name, value, finalAllow, commands),
         description: description !== undefined ? cleanDescription(description) : old?.description ?? '',
         allow: finalAllow,
+        commands,
         setAt: new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
       });
     });
@@ -293,14 +309,62 @@ export class Vault {
    * Callers must get the user's confirmation before ADDING a host.
    */
   setAllow(name, hosts) {
-    const allow = normalizeHosts(hosts).filter((r) => ruleActive(r)); // expired rules are dropped
+    this._reseal(name, { allow: normalizeHosts(hosts).filter((r) => ruleActive(r)) }); // expired rules are dropped
+  }
+
+  /**
+   * Which commands may use a key without asking: a list, ["*"] for all, null
+   * to ask for every one, or [] so that none may use it at all.
+   * Callers must get the user's confirmation before ADDING a command or
+   * leaving [].
+   */
+  setCommands(name, commands) {
+    this._reseal(name, { commands: commands === null ? null : normalizeCommands(commands) });
+  }
+
+  _reseal(name, change) {
     this._update(() => {
       const entry = this.entries.get(name);
       if (!entry) throw new Error(`no key named ${name}`);
       const value = this.reveal([name])[name];
-      entry.allow = allow;
-      entry.sealed = seal(this.key(), this.id, name, value, entry.allow);
+      // A legacy entry's hosts were never protected, so don't seal them as if they were.
+      const allow = isLegacy(entry.sealed) ? [] : entry.allow;
+      Object.assign(entry, { allow }, change);
+      entry.sealed = seal(this.key(), this.id, name, value, entry.allow, entry.commands ?? null);
     });
+  }
+
+  /** Does this entry decrypt with the sites and commands written next to it? */
+  _intact(name) {
+    const entry = this.entries.get(name);
+    if (!entry || isLegacy(entry.sealed)) return false;
+    try {
+      this.reveal([name]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** The sites a new value for this key would keep (for the password window). */
+  keptAllow(name) {
+    return this._intact(name) ? this.trustedAllow(name) : [];
+  }
+
+  /**
+   * May this command get this key? 'yes' (the user said "always"), 'ask', or
+   * 'never'. `command` is the exact command text and `cwd` the folder it runs
+   * in: "always" counts in the vault's folder only, because "npm run migrate"
+   * means something else in another folder.
+   */
+  commandAccess(name, command, cwd) {
+    const entry = this.entries.get(name);
+    if (!entry) throw new Error(`no key named ${name}`);
+    const { commands } = entry;
+    if (!commands) return 'ask';
+    if (!commands.length) return 'never';
+    if (commands.includes(ANY_COMMAND)) return 'yes';
+    return commands.includes(command.trim()) && sameFolder(cwd, path.dirname(this.file)) ? 'yes' : 'ask';
   }
 
   /**
@@ -320,18 +384,11 @@ export class Vault {
    * not reach now, or a longer time than it already has there.
    */
   newHosts(name, hosts) {
-    const permanent = new Set();
-    const timed = new Map();
-    for (const r of this.trustedAllow(name)) {
-      const { host, until } = splitRule(r);
-      if (until === null) permanent.add(host);
-      else timed.set(host, Math.max(timed.get(host) ?? 0, until));
-    }
+    const now = this.trustedAllow(name).map(splitRule);
+    const forever = Infinity;
     return normalizeHosts(hosts).filter((r) => {
       const { host, until } = splitRule(r);
-      if (permanent.has(host)) return false;
-      if (until === null) return true;
-      return !(timed.get(host) >= until);
+      return !now.some((have) => siteCovers(have.host, host) && (have.until ?? forever) >= (until ?? forever));
     });
   }
 
@@ -344,28 +401,21 @@ export class Vault {
     const until = Math.floor(Date.now() / 1000) + Math.round(minutes * 60);
     const wanted = normalizeHosts(hosts).map((h) => splitRule(h).host);
     const current = this.trustedAllow(name);
-    const permanent = new Set(current.filter((r) => splitRule(r).until === null));
+    const permanent = current.filter((r) => splitRule(r).until === null);
     const kept = current.filter((r) => {
       const { host, until: u } = splitRule(r);
       return u === null || !wanted.includes(host);
     });
-    return [...kept, ...wanted.filter((h) => !permanent.has(h)).map((h) => `${h}@${until}`)];
+    return [...kept, ...wanted.filter((h) => !permanent.some((p) => siteCovers(p, h))).map((h) => `${h}@${until}`)];
   }
 
   /**
-   * Facts about a value that are safe to show: its length and a fingerprint.
-   * The fingerprint is keyed with the vault key, so it cannot be used to guess
-   * the value. It includes the key name, so it only tells "same value as
-   * before" for one key: a test key holding a guess can never match another
-   * key's fingerprint (that would let a program guess values offline).
+   * Throws if a value does not decrypt. Says nothing about the value, on
+   * purpose: a length helps guessing, and a fingerprint would let a program
+   * test guesses on a copy of the vault.
    */
-  inspect(name) {
-    const value = this.reveal([name])[name];
-    const mac = createHmac('sha256', this.key())
-      .update(`blind-env:fingerprint:v2:${name}:`)
-      .update(value)
-      .digest('hex');
-    return { length: value.length, fingerprint: mac.slice(0, 8) };
+  verify(name) {
+    this.reveal([name]);
   }
 
   /**
@@ -375,10 +425,11 @@ export class Vault {
    */
   exportEntries() {
     const values = this.reveal();
-    return [...this.entries.values()].map(({ name, description, setAt }) => ({
+    return [...this.entries.values()].map(({ name, description, commands, setAt }) => ({
       name,
       description,
       allow: this.trustedAllow(name),
+      commands: commands ?? undefined,
       setAt: setAt ?? undefined,
       value: values[name],
     }));
@@ -392,6 +443,7 @@ export class Vault {
     for (const e of entries) {
       Vault.check(e?.name, e?.allow ?? []);
       if (typeof e.value !== 'string' || !e.value) throw new Error(`the export has no value for ${e.name}`);
+      if (e.commands !== undefined) normalizeCommands(e.commands);
     }
     const names = entries.map((e) => e.name);
     const dupes = names.filter((n, i) => names.indexOf(n) !== i);
@@ -406,11 +458,13 @@ export class Vault {
       }
       for (const e of entries) {
         const allow = normalizeHosts(e.allow ?? []);
+        const commands = e.commands === undefined ? null : normalizeCommands(e.commands);
         this.entries.set(e.name, {
           name: e.name,
-          sealed: seal(this.key(), this.id, e.name, e.value, allow),
+          sealed: seal(this.key(), this.id, e.name, e.value, allow, commands),
           description: cleanDescription(e.description),
           allow,
+          commands,
           setAt: typeof e.setAt === 'string' && !Number.isNaN(Date.parse(e.setAt)) ? e.setAt : new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
         });
       }
@@ -437,6 +491,7 @@ export class Vault {
           sealed: seal(this.key(), this.id, e.name, e.value, []),
           description: cleanDescription(e.description),
           allow: [],
+          commands: null,
           setAt: now,
         });
         result.added.push(e.name);
@@ -454,23 +509,64 @@ export class Vault {
     for (const name of names) {
       const entry = this.entries.get(name);
       if (!entry) throw new Error(`no key named ${name}`);
-      out[name] = open(this.key(), this.id, name, entry.sealed, entry.allow);
+      out[name] = open(this.key(), this.id, name, entry.sealed, entry.allow, entry.commands ?? null);
     }
     return out;
   }
 }
 
+export function sameFolder(a, b) {
+  const real = (dir) => {
+    let p = path.resolve(dir);
+    try {
+      p = fs.realpathSync(p);
+    } catch {
+      // a folder that doesn't exist: compare it as given
+    }
+    return process.platform === 'win32' ? p.toLowerCase() : p;
+  };
+  return real(a) === real(b);
+}
+
 /**
- * Is this key allowed to be sent to this host? An empty list allows nothing.
- * A rule with an end time ("host@<unix seconds>") only counts until then.
+ * The rules in force for this host. A rule with an end time
+ * ("host@<unix seconds>") only counts until then.
+ */
+function rulesFor(allow, hostname, nowSeconds) {
+  const host = hostname.toLowerCase();
+  return allow
+    .filter((r) => ruleActive(r, nowSeconds))
+    .map((r) => splitSite(splitRule(r).host))
+    .filter(({ host: rule }) =>
+      rule.startsWith('*.') ? host.endsWith(rule.slice(1)) && host.length > rule.length - 1 : host === rule
+    );
+}
+
+/**
+ * May this key be sent to this host at all, on at least one path? An empty
+ * list allows nothing. Before sending a key, use siteAllowed, which checks the
+ * path too.
  */
 export function hostAllowed(allow, hostname, nowSeconds = Math.floor(Date.now() / 1000)) {
-  const host = hostname.toLowerCase();
-  return allow.some((r) => {
-    if (!ruleActive(r, nowSeconds)) return false;
-    const rule = splitRule(r).host;
-    return rule.startsWith('*.') ? host.endsWith(rule.slice(1)) && host.length > rule.length - 1 : host === rule;
-  });
+  return rulesFor(allow, hostname, nowSeconds).length > 0;
+}
+
+/**
+ * Paths a server may read differently than we do: encoded slashes, dots,
+ * backslashes, percent signs and NULs, "." and ".." parts (also "..;", which
+ * some Java servers treat as ".."). They never match a rule with a path.
+ */
+const TRICKY_PATH = /%(?:2f|5c|2e|25|00)|\\|(?:^|\/)\.{1,2}(?:;|\/|$)/i;
+
+/**
+ * May this key be sent to this address? `urlPath` is the path exactly as it
+ * goes out, with or without "?query".
+ */
+export function siteAllowed(allow, hostname, urlPath, nowSeconds = Math.floor(Date.now() / 1000)) {
+  const requested = urlPath.split(/[?#]/)[0];
+  return rulesFor(allow, hostname, nowSeconds).some(
+    (rule) => rule.path === '' || (!TRICKY_PATH.test(requested) && pathUnder(rule.path, requested))
+  );
 }
 
 /** "api.github.com, example.com (until 14:30)" for people. */
@@ -487,6 +583,14 @@ export function describeAllow(rules) {
       return `${host} (until ${when})`;
     })
     .join(', ');
+}
+
+/** Which commands may use a key, for people. */
+export function describeCommands(commands) {
+  if (!commands) return 'asks you before every command';
+  if (!commands.length) return 'no command may use it';
+  if (commands.includes(ANY_COMMAND)) return 'every command may use it without asking';
+  return `without asking: ${commands.join(' | ')}`;
 }
 
 /** "today", "3 days ago", or '' if unknown. */

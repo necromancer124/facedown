@@ -49,6 +49,18 @@ export function keyOnCommandLineMessage(hits, { tool = false } = {}) {
   );
 }
 
+/** One program and its arguments as one line of text: how `facedown run` commands are compared with approved ones. */
+export function commandText(argv) {
+  return argv.map(quoteForCmd).join(' ');
+}
+
+/** Give the program `text` as its whole standard input. */
+function feedStdin(child, text) {
+  if (text === undefined) return;
+  child.stdin.on('error', () => {}); // the program may exit without reading it
+  child.stdin.end(text);
+}
+
 function quoteForCmd(arg) {
   if (arg !== '' && /^[A-Za-z0-9_\-./:=\\@+,]+$/.test(arg)) return arg;
   return `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`;
@@ -57,22 +69,25 @@ function quoteForCmd(arg) {
 function spawnArgv(argv, options) {
   if (process.platform === 'win32') {
     // Windows needs a shell to run .cmd/.bat launchers such as npm or npx.
-    return spawn(argv.map(quoteForCmd).join(' '), { ...options, shell: true });
+    return spawn(commandText(argv), { ...options, shell: true });
   }
   return spawn(argv[0], argv.slice(1), options);
 }
 
 /**
  * For the command line: output is streamed to the terminal as it arrives.
+ * `env` is what to add to the environment (default: the secrets); `stdin` is
+ * text to feed the program instead of the terminal's input.
  * Resolves with { code, leaks }: the exit code and which keys the program printed.
  */
-export function runStreaming(argv, secrets, { cwd, env } = {}) {
+export function runStreaming(argv, secrets, { cwd, env, stdin } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawnArgv(argv, {
       cwd,
       env: { ...process.env, ...(env ?? secrets) },
-      stdio: ['inherit', 'pipe', 'pipe'],
+      stdio: [stdin === undefined ? 'inherit' : 'pipe', 'pipe', 'pipe'],
     });
+    feedStdin(child, stdin);
     const out = createStreamRedactor(secrets, (t) => process.stdout.write(t));
     const err = createStreamRedactor(secrets, (t) => process.stderr.write(t));
     child.stdout.on('data', (c) => out.write(c));
@@ -90,7 +105,7 @@ export function runStreaming(argv, secrets, { cwd, env } = {}) {
  * For the MCP server: runs a shell command and returns its (redacted) output
  * as one string, with a size cap and a timeout.
  */
-export function runCaptured(command, secrets, { cwd, env, timeoutMs = 120_000, maxChars = 100_000 } = {}) {
+export function runCaptured(command, secrets, { cwd, env, stdin, timeoutMs = 120_000, maxChars = 100_000 } = {}) {
   return new Promise((resolve) => {
     let output = '';
     let rawBytes = 0;
@@ -101,9 +116,10 @@ export function runCaptured(command, secrets, { cwd, env, timeoutMs = 120_000, m
       cwd,
       env: { ...process.env, ...(env ?? secrets) },
       shell: true,
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: [stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
       windowsHide: true,
     });
+    feedStdin(child, stdin);
 
     // stdout and stderr are cleaned separately, each with its own decoder:
     // a secret written to stdout in two parts with stderr text in between, or

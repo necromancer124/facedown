@@ -31,6 +31,14 @@ function cli(args, input) {
   return spawnSync(process.execPath, [CLI, ...args], { cwd: project, env, input, encoding: 'utf8' });
 }
 
+/** Do what the user's "never ask for this key" does (there are no windows in tests). */
+function neverAsk(names, { dir = project, home = env.FACEDOWN_HOME } = {}) {
+  const code = `const { Vault } = await import(${JSON.stringify(new URL('../src/vault.js', import.meta.url).href)});
+    const v = Vault.open(${JSON.stringify(dir)}); for (const n of ${JSON.stringify(names)}) v.setCommands(n, ['*']);`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { env: { ...env, FACEDOWN_HOME: home }, encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+}
+
 let server;
 let baseUrl;
 let lastRequest;
@@ -81,6 +89,13 @@ test('cli: set (stdin), list, and the vault file hides the value', () => {
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /API_KEY\s+test api key\s+\[allowed: 127\.0\.0\.1\]/);
   assert.ok(!(r.stdout + r.stderr).includes(SECRET));
+
+  // Every command asks the user first; with nobody to ask, nothing runs.
+  r = cli(['run', '--keys', 'API_KEY', '--', process.execPath, 'child.js']);
+  assert.equal(r.status, 1);
+  assert.equal(r.stdout, '');
+  assert.match(r.stderr, /Cancelled: every command that gets a key needs your OK/);
+  neverAsk(['API_KEY', 'OTHER_KEY']);
 });
 
 test('a vault made before the rename (blind-env, .aienv, ~/.blind-env) still opens', () => {
@@ -105,7 +120,7 @@ test('a vault made before the rename (blind-env, .aienv, ~/.blind-env) still ope
   delete plainEnv.FACEDOWN_FILE;
   const r = spawnSync(process.execPath, [CLI, 'check'], { cwd: legacyProject, env: plainEnv, encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /OLD_KEY\s+ok\s+length 21/);
+  assert.match(r.stdout, /OLD_KEY\s+ok/);
   // The key was copied to the new place.
   const vaultId = /id=([A-Za-z0-9_-]+)/.exec(fs.readFileSync(legacyFile, 'utf8'))[1];
   assert.ok(fs.existsSync(path.join(fakeHome, '.facedown', 'keys', `${vaultId}.key`)));
@@ -136,12 +151,13 @@ test('a vault made before the rename (blind-env, .aienv, ~/.blind-env) still ope
 test('cli: a short value is refused unless --allow-short is given', () => {
   let r = cli(['set', 'SHORT_KEY', '--stdin'], 'abc12');
   assert.equal(r.status, 1);
-  assert.match(r.stderr, /only 5 characters/);
+  assert.match(r.stderr, /too short/);
   assert.ok(!r.stderr.includes('abc12'));
   r = cli(['set', 'SHORT_KEY', '--stdin', '--allow-short'], 'abc12');
   assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stderr, /Warning: SHORT_KEY is short/);
-  assert.match(cli(['check', 'SHORT_KEY']).stdout, /length 5 .*\(short: cannot be hidden safely\)/);
+  assert.match(r.stderr, /Note: values under 8 characters are hidden less well/);
+  neverAsk(['SHORT_KEY']);
+  assert.match(cli(['check', 'SHORT_KEY']).stdout, /^SHORT_KEY\s+ok\s+set today\s*$/, 'check does not say that a value is short');
   // Deleting needs the user's OK; with nobody to confirm, nothing is deleted.
   const rm = cli(['rm', 'SHORT_KEY']);
   assert.equal(rm.status, 1);
@@ -204,7 +220,7 @@ test('cli: --strict turns a printed secret into a failed run; clean programs are
   assert.equal(r.stderr, '');
 });
 
-test('cli: --quiet drops the note; check shows length and fingerprint, never the value', () => {
+test('cli: --quiet drops the note; check says nothing about the values, not even the length', () => {
   let r = cli(['run', '--keys', 'API_KEY', '--quiet', '--', process.execPath, 'leak.js']);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /token is \*\*\*API_KEY\*\*\*/);
@@ -213,12 +229,8 @@ test('cli: --quiet drops the note; check shows length and fingerprint, never the
   r = cli(['check']);
   assert.equal(r.status, 0, r.stderr);
   const lines = r.stdout.trim().split(/\r?\n/);
-  assert.match(lines[0], new RegExp(`^API_KEY\\s+ok\\s+length ${SECRET.length}  fingerprint [0-9a-f]{8}  set today$`));
-  assert.match(lines[1], new RegExp(`^OTHER_KEY\\s+ok\\s+length ${OTHER.length}  fingerprint [0-9a-f]{8}  set today$`));
-  const fp = (line) => /fingerprint ([0-9a-f]{8})/.exec(line)[1];
-  assert.notEqual(fp(lines[0]), fp(lines[1]));
-  assert.equal(fp(cli(['check', 'API_KEY']).stdout), fp(lines[0])); // stable
-  assert.ok(!r.stdout.includes(SECRET));
+  assert.match(lines[0], /^API_KEY\s+ok\s+set today$/);
+  assert.match(lines[1], /^OTHER_KEY\s+ok\s+set today$/);
   assert.equal(cli(['check', 'NOT_A_KEY']).status, 1);
 });
 
@@ -375,6 +387,7 @@ test('cli: import .env moves the keys into the vault, never prints a value, and 
   assert.ok(fs.existsSync(path.join(dir, '.env')));
 
   // The values arrive intact (quotes, escapes, two lines), read by a program.
+  neverAsk(Object.keys(values), { dir });
   const check = `const want = ${JSON.stringify(values)}; console.log(JSON.stringify(Object.keys(want).map((k) => process.env[k] === want[k])), process.env.OPENAI_API_KEY)`;
   r = run(['run', '--quiet', '--keys', Object.keys(values).join(','), '--', process.execPath, '-e', check]);
   assert.equal(r.status, 0, r.stderr);
@@ -421,7 +434,7 @@ test('cli: allow needs confirmation to add a site, not to keep or remove one', (
 test('vault file: adding a site by hand breaks that key instead of allowing it', () => {
   const file = path.join(project, '.env.facedown');
   const original = fs.readFileSync(file, 'utf8');
-  assert.match(original, /^API_KEY=enc:v2:/m);
+  assert.match(original, /^API_KEY=enc:v3:/m);
   fs.writeFileSync(file, original.replace('# @allow 127.0.0.1', '# @allow 127.0.0.1,evil.example'));
   const r = cli(['check', 'API_KEY']);
   const run = cli(['run', '--keys', 'API_KEY', '--', process.execPath, '-e', '1']);

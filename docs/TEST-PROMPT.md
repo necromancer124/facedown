@@ -32,16 +32,20 @@ PART 2 - ADDING KEYS
 4. Ask the user: "/addKey WINDOW_KEY test key from the window" and to type a
    dummy value of 10+ characters, then Save. Then run check WINDOW_KEY.
 5. Ask the user: "/addKey SHORT_KEY short test" and to type "abc".
-   Expected: "Not saved" (shorter than 8).
+   Expected: the window opens again and says it was too short. Cancel it: "Not saved".
 6. CLI with --stdin and dummy values:
    - TEST_TOKEN --allow 127.0.0.1
    - NO_HOSTS_KEY (no --allow)
    - BAD_KEY with the value on the command line -> refused
-   - a 5-character value -> refused; with --allow-short -> saved with a warning
+   - a 5-character value -> refused; with --allow-short -> saved with a note
      (call it SHORT5_KEY)
-7. check: every key "ok"; SHORT5_KEY marked short. Run check twice: same
-   fingerprints. Save the SAME dummy value under two names: the fingerprints
-   must differ.
+7. check: every key "ok", and nothing about any value (no length, no "short").
+   Ask the user to add a key as "<dummy-value-12345>": the window must warn them,
+   and your tool result must not mention it.
+   Commands ask first: run one with TEST_TOKEN and ask the user to click Cancel
+   (nothing runs), then the same one with "Allow once", then "Always allow"
+   (the next time there is no window). Then ask the user to run
+   "facedown limit TEST_TOKEN --any", so the rest of this test does not ask.
 
 PART 3 - ACCIDENTAL LEAKS (expect ***NAME***, never the value)
 Use both "node src/cli.js run --keys TEST_TOKEN -- ..." and run_with_secrets:
@@ -56,7 +60,7 @@ Use both "node src/cli.js run --keys TEST_TOKEN -- ..." and run_with_secrets:
     node -e "const v=process.env.TEST_TOKEN;process.stdout.write(v.slice(0,11));setTimeout(()=>console.log(v.slice(11)),300)"
     Expected: only ***TEST_TOKEN***.
 11. Note line "hid the value of ..." appears; --quiet removes it; --strict and
-    FACEDOWN_STRICT=1 fail with exit code 97. Printing only the length: no note.
+    FACEDOWN_STRICT=1 fail with exit code 97.
 
 PART 4 - WEB REQUESTS
 12. Start a local HTTP echo server on 127.0.0.1 (node, in the background) that

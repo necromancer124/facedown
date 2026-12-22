@@ -6,7 +6,7 @@
 
 import { createRedactor, mergeHits } from './redact.js';
 import { logUse } from './uselog.js';
-import { describeAllow, hostAllowed } from './vault.js';
+import { describeAllow, hostAllowed, siteAllowed } from './vault.js';
 
 const PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -33,7 +33,9 @@ export async function httpRequest(vault, { url, method = 'GET', headers = {}, bo
   for (const name of used) {
     if (!vault.has(name)) throw new Error(`no key named ${name}`);
     const allow = vault.trustedAllow(name);
-    if (!hostAllowed(allow, target.hostname)) {
+    if (!siteAllowed(allow, target.hostname, target.pathname)) {
+      // The host is fine but the path isn't: name the path, so it's clear what is missing.
+      const site = hostAllowed(allow, target.hostname) ? target.hostname + target.pathname : target.hostname;
       const legacy = !allow.length && vault.entries.get(name).allow.length;
       const allowed = legacy
         ? 'none yet: its hosts were set by an older version, set them again'
@@ -41,9 +43,9 @@ export async function httpRequest(vault, { url, method = 'GET', headers = {}, bo
           ? describeAllow(allow)
           : 'no hosts yet';
       throw new Error(
-        `BLOCKED: ${name} may not be sent to ${target.hostname} (allowed: ${allowed}). ` +
+        `BLOCKED: ${name} may not be sent to ${site} (allowed: ${allowed}). ` +
           'Only the user can allow a new site: ask them to approve it with /allowSite ' +
-          `(or the allow_hosts tool), or to run "facedown allow ${name} ${target.hostname}".`
+          `(or the allow_hosts tool), or to run "facedown allow ${name} ${site}".`
       );
     }
   }

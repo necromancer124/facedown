@@ -3,12 +3,16 @@
 `facedown mcp` is a standard MCP server (stdio), so any tool that supports MCP
 can use it. Claude Code has the plugin; this page is for everything else.
 
-> **Status:** Claude Code is tested. **VS Code (Copilot)** was tried for real
-> on Windows with the Copilot agent bundled in VS Code 1.132: it started
-> `cmd /c npx -y facedown mcp` in the project folder and `list_keys` answered.
-> Cursor and Claude Desktop have **not been tried in the app yet**
-> ([issue #7](https://github.com/necromancer124/facedown/issues/7)). If one
-> works or fails for you, please say so there.
+| App | Setup below | Tried in the app |
+|---|---|---|
+| Claude Code | plugin | Yes, on Windows |
+| VS Code 1.132 (Copilot) | settings written | Yes, on Windows: the server started in the project folder and `list_keys` answered |
+| Cursor | settings written | Not yet ([#36](https://github.com/necromancer124/facedown/issues/36)) |
+| Claude Desktop | settings written | Not yet ([#7](https://github.com/necromancer124/facedown/issues/7)) |
+
+"Not yet" means nobody has reported trying it. If one works or fails for you,
+please say so in its issue, with the app's version, your system and the
+facedown version.
 
 **On Windows**, write the command as `"command": "cmd", "args": ["/c", "npx",
 "-y", "facedown", "mcp"]`: many tools start servers without a shell, and then

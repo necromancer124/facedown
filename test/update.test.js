@@ -119,6 +119,16 @@ test('update (cli): notice after the command; FACEDOWN_BLOCK_INSECURE=1 stops ru
   const made = await cli(['set', 'API_KEY', '--stdin'], { FACEDOWN_HOME: home }, project, 'update-test-value-123');
   assert.equal(made.status, 0, made.stderr);
   fs.writeFileSync(path.join(project, 'ok.js'), "console.log('ran');\n");
+  // What the user's "never ask for this key" does (there are no windows in tests).
+  const { Vault } = await import('../src/vault.js');
+  const before = process.env.FACEDOWN_HOME;
+  process.env.FACEDOWN_HOME = home;
+  try {
+    Vault.open(project).setCommands('API_KEY', ['*']);
+  } finally {
+    if (before === undefined) delete process.env.FACEDOWN_HOME;
+    else process.env.FACEDOWN_HOME = before;
+  }
 
   registry = meta('99.0.0');
   let r = await cli(['list'], { FACEDOWN_HOME: homeWithKey(home) }, project);
