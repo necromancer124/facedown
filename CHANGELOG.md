@@ -7,6 +7,8 @@ is in [docs/STABILITY.md](docs/STABILITY.md).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-22
+
 ### Added
 - Allowed sites can have a path: `facedown allow GITHUB_TOKEN
   api.github.com/repos/me` allows that address and everything below it, for
