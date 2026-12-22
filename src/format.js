@@ -82,6 +82,9 @@ export function parseVault(text) {
           `Delete that line and add the key with "facedown set ${name}".`
       );
     }
+    // Only an enc:v3 value vouches for its command list. For any other value
+    // the line was added by hand: ignore it, or it could switch off the asking.
+    if (!sealed.startsWith('enc:v3:')) commands = null;
     vault.entries.set(name, { name, sealed, description, allow, commands, setAt });
     description = '';
     allow = [];

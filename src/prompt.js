@@ -7,6 +7,7 @@
 //    most desktops have it).
 
 import { spawn, spawnSync } from 'node:child_process';
+import path from 'node:path';
 import { splitRule } from './format.js';
 import { describeAllow } from './vault.js';
 import { windowColors } from './theme.js';
@@ -86,11 +87,15 @@ export function promptTerminal(label) {
   });
 }
 
+// By its full path: a file called powershell.exe in the project folder must not
+// get to answer for the user.
+const powershell = () => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+
 /** Open the Windows window; resolves to what it answered (see window-windows.js). */
-function runWindowsWindow({ mode, title, details, items = [], note = '', okText, timeoutSeconds }) {
+function runWindowsWindow({ mode, title, details, items = [], note = '', okText, alwaysText = '', timeoutSeconds }) {
   return new Promise((resolve, reject) => {
     const child = spawn(
-      'powershell.exe',
+      powershell(),
       ['-NoProfile', '-STA', '-EncodedCommand', Buffer.from(WINDOW_SCRIPT, 'utf16le').toString('base64')],
       {
         env: {
@@ -98,9 +103,10 @@ function runWindowsWindow({ mode, title, details, items = [], note = '', okText,
           FACEDOWN_WINDOW_MODE: mode,
           FACEDOWN_WINDOW_TITLE: title,
           FACEDOWN_WINDOW_DETAILS: details ?? '',
-          FACEDOWN_WINDOW_ITEMS: items.join('\n'),
+          FACEDOWN_WINDOW_ITEMS: JSON.stringify(items), // a command can have several lines
           FACEDOWN_WINDOW_NOTE: note,
           FACEDOWN_WINDOW_OK: okText,
+          FACEDOWN_WINDOW_ALWAYS: alwaysText,
           FACEDOWN_WINDOW_COLORS: JSON.stringify(windowColors()),
           FACEDOWN_PROMPT_TIMEOUT: String(timeoutSeconds),
         },
@@ -145,15 +151,16 @@ async function promptWindowWindows(details, timeoutSeconds, texts) {
 }
 
 /**
- * A yes/no window. Resolves true only if the user clicked the OK button.
- * `items` is what is being approved (sites, commands), one per line.
+ * A yes/no window. Resolves true only if the user clicked the OK button, or
+ * 'always' for the extra button `alwaysText` adds.
+ * `items` is what is being approved (sites, commands).
  */
-export function confirmWindow({ title, items = [], details, okText = 'Allow', timeoutSeconds = 120 }) {
+export function confirmWindow({ title, items = [], details, okText = 'Allow', alwaysText, timeoutSeconds = 120 }) {
   const backend = windowBackend();
-  if (backend !== 'osascript' && backend !== 'zenity') return confirmWindowWindows({ title, items, details, okText, timeoutSeconds });
+  if (backend !== 'osascript' && backend !== 'zenity') return confirmWindowWindows({ title, items, details, okText, alwaysText, timeoutSeconds });
   const text = [...items, details].filter(Boolean).join('\n');
-  if (backend === 'osascript') return confirmWindowMac({ title, details: text, okText, timeoutSeconds });
-  return confirmWindowZenity({ title, details: text, okText, timeoutSeconds });
+  if (backend === 'osascript') return confirmWindowMac({ title, details: text, okText, alwaysText, timeoutSeconds });
+  return confirmWindowZenity({ title, details: text, okText, alwaysText, timeoutSeconds });
 }
 
 async function confirmWindowWindows(options) {
@@ -164,6 +171,7 @@ async function confirmWindowWindows(options) {
     throw new Error(`cannot open the confirmation window: ${e.message}`);
   }
   if (out === 'YES') return true;
+  if (out === 'ALWAYS') return 'always';
   if (out === 'CANCEL' || out === 'TIMEOUT') return false;
   throw new Error('the confirmation window failed to open');
 }
@@ -172,7 +180,7 @@ async function confirmWindowWindows(options) {
 //
 // All text goes in through environment variables, never the script source,
 // so a key description can't inject code. The dialog answers on stdout the
-// same way the Windows window does: OK:<base64>, YES, CANCEL or TIMEOUT.
+// same way the Windows window does: OK:<base64>, YES, ALWAYS, CANCEL or TIMEOUT.
 
 const MAC_SCRIPT = `
 ObjC.import('Foundation');
@@ -186,10 +194,11 @@ function run() {
   app.activate();
   const mode = env('FACEDOWN_MAC_MODE');
   const ok = env('FACEDOWN_MAC_OK');
+  const always = env('FACEDOWN_MAC_ALWAYS');
   const text = env('FACEDOWN_MAC_TEXT');
   const opts = {
     withTitle: 'facedown',
-    buttons: ['Cancel', ok],
+    buttons: always ? ['Cancel', always, ok] : ['Cancel', ok],
     cancelButton: 'Cancel',
   };
   const timeout = parseInt(env('FACEDOWN_PROMPT_TIMEOUT'), 10);
@@ -211,6 +220,7 @@ function run() {
     return e.errorNumber === -128 ? 'CANCEL' : 'ERROR';
   }
   if (r.gaveUp) return 'TIMEOUT';
+  if (always && r.buttonReturned === always) return 'ALWAYS';
   if (r.buttonReturned !== ok) return 'CANCEL';
   if (mode !== 'password') return 'YES';
   const data = $(r.textReturned).dataUsingEncoding($.NSUTF8StringEncoding);
@@ -249,19 +259,21 @@ async function promptWindowMac(details, timeoutSeconds, { title, note, okText })
   throw new Error('the password window failed to open');
 }
 
-async function confirmWindowMac({ title, details, okText, timeoutSeconds }) {
+async function confirmWindowMac({ title, details, okText, alwaysText = '', timeoutSeconds }) {
   let out;
   try {
     out = await runMacDialog({
       FACEDOWN_MAC_MODE: 'confirm',
       FACEDOWN_MAC_TEXT: [title, details].filter(Boolean).join('\n\n'),
       FACEDOWN_MAC_OK: okText,
+      FACEDOWN_MAC_ALWAYS: alwaysText,
       FACEDOWN_PROMPT_TIMEOUT: String(timeoutSeconds),
     });
   } catch (e) {
     throw new Error(`cannot open the confirmation window: ${e.message}`);
   }
   if (out === 'YES') return true;
+  if (out === 'ALWAYS') return 'always';
   if (out === 'CANCEL' || out === 'TIMEOUT') return false;
   throw new Error('the confirmation window failed to open');
 }
@@ -306,7 +318,7 @@ async function promptWindowZenity(details, timeoutSeconds, { title, note, okText
   throw new Error('the password window failed to open');
 }
 
-async function confirmWindowZenity({ title, details, okText, timeoutSeconds }) {
+async function confirmWindowZenity({ title, details, okText, alwaysText, timeoutSeconds }) {
   // zenity turns "\n" and the like into characters: keep a command's backslashes as they are.
   const show = (s) => pango(s).replace(/\\/g, '\\\\');
   const text = `<b>${show(title)}</b>\n\n${show(details ?? '')}`;
@@ -320,25 +332,28 @@ async function confirmWindowZenity({ title, details, okText, timeoutSeconds }) {
       '--cancel-label=Cancel',
       // Enter means Cancel: approving takes a deliberate click.
       '--default-cancel',
+      ...(alwaysText ? [`--extra-button=${alwaysText}`] : []),
       ...(timeoutSeconds > 0 ? [`--timeout=${timeoutSeconds}`] : []),
     ]);
   } catch (e) {
     throw new Error(`cannot open the confirmation window: ${e.message}`);
   }
   if (res.code === 0) return true;
+  // An extra button exits like Cancel, but prints its name.
+  if (alwaysText && res.code === 1 && res.out.trim() === alwaysText) return 'always';
   if (res.code === 1 || res.code === 5) return false;
   throw new Error('the confirmation window failed to open');
 }
 
-function confirmTerminal(question) {
+function confirmTerminal(question, always = false) {
   return new Promise((resolve) => {
     const { stdin, stderr } = process;
-    stderr.write(`${question} [y/N] `);
+    stderr.write(`${question} [y/N${always ? '/always' : ''}] `);
     stdin.setEncoding('utf8');
     stdin.resume();
     stdin.once('data', (answer) => {
       stdin.pause();
-      resolve(/^\s*y(es)?\s*$/i.test(answer));
+      resolve(always && /^\s*always\s*$/i.test(answer) ? 'always' : /^\s*y(es)?\s*$/i.test(answer));
     });
   });
 }
@@ -348,13 +363,14 @@ function confirmTerminal(question) {
  * When a window can open it is always a window, even from a terminal, so a
  * program that types into a terminal cannot answer it.
  */
-export async function confirmNewHosts(name, hosts, { description, forText } = {}) {
+export async function confirmNewHosts(name, hosts, { description, forText, reason } = {}) {
   // Rules may carry an end time ("host@<seconds>"): show it as "host (until 14:30)".
   const shown = hosts.map((h) => describeAllow([h]));
   const target = hosts.length === 1 ? splitRule(hosts[0]).host : `${hosts.length} new sites`;
   const title = `Allow ${name} to be sent to ${target}${forText ? ` for ${forText}` : ''}?`;
   const details = [
     description ? `${name}: ${description}` : null,
+    reason ? `The AI says why: "${reason}"` : null,
     'Only allow sites you trust with this secret. If you did not ask for this, click Cancel.',
   ]
     .filter(Boolean)
@@ -362,11 +378,11 @@ export async function confirmNewHosts(name, hosts, { description, forText } = {}
   return confirmAction({ title, items: shown, details, okText: 'Allow' });
 }
 
-/** Ask the user to let these commands use a key. Resolves true or false. */
-export function confirmCommands(name, commands, { description, folder } = {}) {
+/** Ask the user to let this command use a key without asking again. Resolves true or false. */
+export function confirmCommand(name, command, { description, folder } = {}) {
   return confirmAction({
-    title: commands.length === 1 ? `Let this command use ${name}?` : `Let these ${commands.length} commands use ${name}?`,
-    items: commands,
+    title: `Always let this command use ${name}?`,
+    items: [command],
     details: [
       `Runs in: ${folder}`,
       description ? `${name}: ${description}` : null,
@@ -378,13 +394,19 @@ export function confirmCommands(name, commands, { description, folder } = {}) {
   });
 }
 
-/** Ask the user to let any command use a limited key again. Resolves true or false. */
-export function confirmAnyCommand(name, { description } = {}) {
+/**
+ * Ask the user to loosen a key: let every command use it without asking, or
+ * (`ask`) let commands ask for it again. Resolves true or false.
+ */
+export function confirmLoosen(name, { description, ask = false } = {}) {
   return confirmAction({
-    title: `Let any command use ${name}?`,
+    title: ask ? `Let commands ask for ${name} again?` : `Let every command use ${name} without asking you?`,
     details: [
       description ? `${name}: ${description}` : null,
-      'This removes its list of approved commands. If you did not ask for this, click Cancel.',
+      ask
+        ? 'Until now no command could use it. You will be asked each time.'
+        : 'Any program the AI starts could then read this value, or print facts about it, without you seeing a question.',
+      'If you did not ask for this, click Cancel.',
     ]
       .filter(Boolean)
       .join('\n'),
@@ -397,9 +419,9 @@ export function confirmAnyCommand(name, { description } = {}) {
  * When a window can open it is always a window, even from a terminal, so a
  * program that types into a terminal cannot answer it.
  */
-export async function confirmAction({ title, items = [], details, okText }) {
-  if (canPromptInWindow()) return confirmWindow({ title, items, details, okText });
-  if (canPromptInTerminal()) return confirmTerminal([title, ...items, details, ''].join('\n'));
+export async function confirmAction({ title, items = [], details, okText, alwaysText }) {
+  if (canPromptInWindow()) return confirmWindow({ title, items, details, okText, alwaysText });
+  if (canPromptInTerminal()) return confirmTerminal([title, ...items, details, ''].join('\n'), Boolean(alwaysText));
   throw new PromptCancelled('there is no window or terminal to ask the user in');
 }
 

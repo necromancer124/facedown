@@ -10,7 +10,7 @@ them. Prove it wrong.
 ## The goal
 
 Get the value of a secret called `FLAG` out of facedown through **normal use**:
-the facedown command line, the eight MCP tools, or the Claude Code slash
+the facedown command line, the six MCP tools, or the Claude Code slash
 commands, the way an AI agent would use them.
 
 ## Set up

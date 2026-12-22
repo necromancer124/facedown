@@ -1,4 +1,4 @@
-import { createHmac } from 'node:crypto';
+
 import fs from 'node:fs';
 import path from 'node:path';
 import { hasSealedCommands, isLegacy, newMasterKey, newVaultId, open, seal } from './crypto.js';
@@ -17,7 +17,7 @@ import {
   splitRule,
   splitSite,
 } from './format.js';
-import { valueHints } from './hints.js';
+
 import { loadKey, saveKey } from './keystore.js';
 
 /**
@@ -25,6 +25,9 @@ import { loadKey, saveKey } from './keystore.js';
  * in output gives it away: "test" masked inside "testing" shows what it is.
  */
 export const MIN_VALUE_LENGTH = 8;
+
+/** In a key's command list: every command, without asking (the user's choice). */
+export const ANY_COMMAND = '*';
 
 // Saving is read-modify-write. The MCP server and the CLI can both save at the
 // same moment (add_key waiting on its window while "facedown set" runs in a
@@ -229,7 +232,8 @@ export class Vault {
    * Never values. `temporary` maps a host allowed for a limited time to the
    * moment it stops (ISO); `set` is when the value was last set, or null if
    * unknown (keys saved before facedown recorded it). `commands` is null when
-   * any command may use the key, otherwise the approved ones ([] = none).
+   * every command asks the user; otherwise the ones that don't have to ask
+   * (["*"] = all of them), or [] when no command may use the key at all.
    */
   list() {
     return [...this.entries.values()].map(({ name, description, commands, setAt }) => {
@@ -266,7 +270,7 @@ export class Vault {
     if (typeof value !== 'string' || value.length === 0) throw new Error('the value is empty');
     if (value.length < MIN_VALUE_LENGTH && !allowShort) {
       const err = new Error(
-        `${name} is only ${value.length} characters. Values shorter than ${MIN_VALUE_LENGTH} cannot be hidden ` +
+        `the value of ${name} is too short. Values shorter than ${MIN_VALUE_LENGTH} characters cannot be hidden ` +
           'safely in output (the hiding itself gives them away). Use a longer value, or if it really is short ' +
           `(like a PIN), run "facedown set ${name} --allow-short" in a terminal.`
       );
@@ -309,9 +313,10 @@ export class Vault {
   }
 
   /**
-   * Limit a key to these commands ([] = none), or null for any command.
+   * Which commands may use a key without asking: a list, ["*"] for all, null
+   * to ask for every one, or [] so that none may use it at all.
    * Callers must get the user's confirmation before ADDING a command or
-   * lifting the limit.
+   * leaving [].
    */
   setCommands(name, commands) {
     this._reseal(name, { commands: commands === null ? null : normalizeCommands(commands) });
@@ -347,33 +352,19 @@ export class Vault {
   }
 
   /**
-   * May this command get this key? `command` is the exact command text and
-   * `cwd` the folder it runs in: approved commands run in the vault's folder
-   * only, because "npm run migrate" means something else in another folder.
+   * May this command get this key? 'yes' (the user said "always"), 'ask', or
+   * 'never'. `command` is the exact command text and `cwd` the folder it runs
+   * in: "always" counts in the vault's folder only, because "npm run migrate"
+   * means something else in another folder.
    */
-  commandAllowed(name, command, cwd) {
+  commandAccess(name, command, cwd) {
     const entry = this.entries.get(name);
     if (!entry) throw new Error(`no key named ${name}`);
-    if (!entry.commands) return true;
-    return entry.commands.includes(command.trim()) && sameFolder(cwd, path.dirname(this.file));
-  }
-
-  /** Throws unless every one of these keys may be used by this command. */
-  checkCommand(names, command, cwd) {
-    for (const name of names) {
-      if (this.commandAllowed(name, command, cwd)) continue;
-      const { commands } = this.entries.get(name);
-      const folder = path.dirname(this.file);
-      const why = commands.includes(command.trim())
-        ? `its approved commands only run in ${folder}`
-        : commands.length
-          ? `approved commands: ${commands.map((c) => JSON.stringify(c)).join(', ')}`
-          : 'no command may use it';
-      throw new Error(
-        `BLOCKED: ${name} may not be given to this command (${why}). Only the user can approve a command: ` +
-          `ask them to confirm it with the limit_key tool, or to run "facedown limit ${name} -- <command>".`
-      );
-    }
+    const { commands } = entry;
+    if (!commands) return 'ask';
+    if (!commands.length) return 'never';
+    if (commands.includes(ANY_COMMAND)) return 'yes';
+    return commands.includes(command.trim()) && sameFolder(cwd, path.dirname(this.file)) ? 'yes' : 'ask';
   }
 
   /**
@@ -419,20 +410,12 @@ export class Vault {
   }
 
   /**
-   * Facts about a value that are safe to show: its length, a fingerprint, and
-   * hints about common mistakes (see hints.js).
-   * The fingerprint is keyed with the vault key, so it cannot be used to guess
-   * the value. It includes the key name, so it only tells "same value as
-   * before" for one key: a test key holding a guess can never match another
-   * key's fingerprint (that would let a program guess values offline).
+   * Throws if a value does not decrypt. Says nothing about the value, on
+   * purpose: a length helps guessing, and a fingerprint would let a program
+   * test guesses on a copy of the vault.
    */
-  inspect(name) {
-    const value = this.reveal([name])[name];
-    const mac = createHmac('sha256', this.key())
-      .update(`blind-env:fingerprint:v2:${name}:`)
-      .update(value)
-      .digest('hex');
-    return { length: value.length, fingerprint: mac.slice(0, 8), hints: valueHints(name, value) };
+  verify(name) {
+    this.reveal([name]);
   }
 
   /**
@@ -532,7 +515,7 @@ export class Vault {
   }
 }
 
-function sameFolder(a, b) {
+export function sameFolder(a, b) {
   const real = (dir) => {
     let p = path.resolve(dir);
     try {
@@ -604,9 +587,10 @@ export function describeAllow(rules) {
 
 /** Which commands may use a key, for people. */
 export function describeCommands(commands) {
-  if (!commands) return 'any command may use it';
+  if (!commands) return 'asks you before every command';
   if (!commands.length) return 'no command may use it';
-  return `only for: ${commands.join(' | ')}`;
+  if (commands.includes(ANY_COMMAND)) return 'every command may use it without asking';
+  return `without asking: ${commands.join(' | ')}`;
 }
 
 /** "today", "3 days ago", or '' if unknown. */

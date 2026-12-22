@@ -67,7 +67,7 @@ limit, and users only ever get released versions.
 - **Checked on every PR.** The tests workflow runs
   `node scripts/build-plugin.mjs --check`: it fails if a plugin file is over
   5 MiB, a path in `plugin.json` does not resolve, or the MCP server does not
-  start from the built plugin with all eight tools.
+  start from the built plugin with all six tools.
 - **To add a file the plugin needs at run time,** add it to `PLUGIN_FILES` in
   `scripts/build-plugin.mjs`.
 - **To repair the branch by hand** (for example if the job failed), from a

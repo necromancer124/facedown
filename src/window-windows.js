@@ -4,7 +4,7 @@
 //
 // All text comes in through environment variables and is set as plain text,
 // never as markup or script, so a key description can't inject anything.
-// It answers on stdout: OK:<base64>, YES, CANCEL or TIMEOUT.
+// It answers on stdout: OK:<base64>, YES, ALWAYS, CANCEL or TIMEOUT.
 //
 // Keep it under 12,000 characters: it is passed on a command line, encoded,
 // and Windows allows 32,767 there.
@@ -76,6 +76,7 @@ $xaml = @'
       <TextBlock x:Name="Note" Margin="0,9,0,0" FontSize="12" TextWrapping="Wrap" Foreground="{StaticResource Soft}"/>
       <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,-3,-3">
         <Button x:Name="Cancel" Tag="quiet" Content="Cancel" Height="42" MinWidth="96" Margin="0,0,4,0" IsCancel="True" Template="{StaticResource ButtonLook}" Background="Transparent" BorderBrush="{StaticResource Edge}" Foreground="{StaticResource Text}"/>
+        <Button x:Name="Always" Tag="quiet" Height="42" MinWidth="96" Margin="0,0,4,0" Template="{StaticResource ButtonLook}" Background="Transparent" BorderBrush="{StaticResource Edge}" Foreground="{StaticResource Text}"/>
         <Button x:Name="Ok" Tag="main" Height="42" MinWidth="96" Template="{StaticResource ButtonLook}" Background="{StaticResource Main}" BorderBrush="{StaticResource Main}" Foreground="{StaticResource OnMain}" FontWeight="SemiBold"/>
       </StackPanel>
     </StackPanel>
@@ -86,18 +87,21 @@ $xaml = @'
 foreach ($k in ($c.Keys | Sort-Object Length -Descending)) { $xaml = $xaml.Replace('"@' + $k + '"', '"' + $c[$k] + '"') }
 $win = [System.Windows.Markup.XamlReader]::Parse($xaml)
 $ui = @{}
-foreach ($n in 'Root', 'Card', 'Heading', 'Middle', 'Items', 'Details', 'Field', 'Value', 'Note', 'Cancel', 'Ok') { $ui[$n] = $win.FindName($n) }
+foreach ($n in 'Root', 'Card', 'Heading', 'Middle', 'Items', 'Details', 'Field', 'Value', 'Note', 'Cancel', 'Always', 'Ok') { $ui[$n] = $win.FindName($n) }
 $brush = { param($key) $ui.Root.Resources[$key] }
 
 $ui.Heading.Text = $env:FACEDOWN_WINDOW_TITLE
 $ui.Details.Text = $env:FACEDOWN_WINDOW_DETAILS
 $ui.Note.Text = $env:FACEDOWN_WINDOW_NOTE
 $ui.Ok.Content = $env:FACEDOWN_WINDOW_OK
+$ui.Always.Content = $env:FACEDOWN_WINDOW_ALWAYS
+if (-not $ui.Always.Content) { $ui.Always.Visibility = 'Collapsed' }
 foreach ($n in 'Details', 'Note') { if (-not $ui[$n].Text) { $ui[$n].Visibility = 'Collapsed' } }
 
 # What is being approved (sites, commands): each in its own box, apart from our words.
-if ($env:FACEDOWN_WINDOW_ITEMS) {
-  foreach ($item in ($env:FACEDOWN_WINDOW_ITEMS -split [char]10)) {
+$list = $env:FACEDOWN_WINDOW_ITEMS | ConvertFrom-Json
+if ($list) {
+  foreach ($item in $list) {
     $text = New-Object System.Windows.Controls.TextBlock
     $text.Text = $item; $text.TextWrapping = 'Wrap'; $text.FontSize = 13
     $text.FontFamily = 'Cascadia Mono, Consolas'; $text.Foreground = & $brush 'Text'
@@ -126,6 +130,7 @@ if ($ask) {
 
 $script:answer = 'CANCEL'
 $ui.Ok.Add_Click({ $script:answer = 'OK'; $win.Close() })
+$ui.Always.Add_Click({ $script:answer = 'ALWAYS'; $win.Close() })
 $ui.Card.Add_MouseLeftButtonDown({ $win.DragMove() })
 $seconds = [int]$env:FACEDOWN_PROMPT_TIMEOUT
 if ($seconds -gt 0) {

@@ -174,7 +174,7 @@ Choose one yourself with `facedown theme claude`, `codex` or `facedown`, add
 ## Use it in a terminal
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/necromancer124/facedown/main/docs/images/terminal-demo.svg" alt="Terminal: facedown set GITHUB_TOKEN, facedown list, facedown run -- node app.js prints ***GITHUB_TOKEN*** instead of the value, facedown check shows ok, length and fingerprint." width="100%">
+  <img src="https://raw.githubusercontent.com/necromancer124/facedown/main/docs/images/terminal-demo.svg" alt="Terminal: facedown set GITHUB_TOKEN, facedown list, facedown run -- node app.js prints ***GITHUB_TOKEN*** instead of the value, facedown check shows ok." width="100%">
 </p>
 
 ```bash
@@ -238,10 +238,10 @@ facedown run --stdin REGISTRY_TOKEN -- docker login -u me --password-stdin regis
 | `facedown init` | Create a `.env.facedown` vault in this folder (`set` does it for you) |
 | `facedown set NAME` | Add or replace a secret (`--desc`, `--allow`, `--stdin`) |
 | `facedown list` | Names, notes and allowed sites (`--json`) |
-| `facedown check` | Confirms each secret decrypts; shows length, a fingerprint and common mistakes (quotes around it, a `<placeholder>` left in) |
-| `facedown run --keys A,B -- cmd` | Run a command with those secrets as environment variables |
+| `facedown check` | Confirms each secret decrypts. Says nothing about the values |
+| `facedown run --keys A,B -- cmd` | Run a command with those secrets as environment variables. Asks you first (`--reason "text"` is shown to you) |
 | `facedown allow NAME site…` | Set the allowed sites (adding one asks you first) |
-| `facedown limit NAME -- cmd` | Only approved commands may use this secret (approving one asks you first) |
+| `facedown limit NAME -- cmd` | Let this command use the secret without asking every time (asks you once) |
 | `facedown rm NAME` | Delete a secret (asks you first) |
 | `facedown export FILE` / `import FILE` | Move a vault to another computer, with a passphrase |
 | `facedown import .env` | Move the keys of a plain `.env` file into the vault |
@@ -264,10 +264,13 @@ facedown: note: hid the value of GITHUB_TOKEN (2x) in the output. Logs show the 
 - `--strict` treats a printed secret as an error and fails the run with exit
   code 97. Set `FACEDOWN_STRICT=1` to make every run strict.
 
-`facedown check` shows a fingerprint that stays the same until the value
-changes, so you can tell "still the old token" from "the new one" at a glance.
-It is made with the vault key and the key name, so it cannot be used to guess
-the value.
+### Mistakes in a value
+
+When you save a value that looks wrong (quotes or spaces around it, a
+`<placeholder>` left in, an address without its password), the window tells
+**you** and asks whether to save it anyway. The AI is not told: facts about a
+value help to guess it. For the same reason `facedown check` only says whether
+a secret decrypts and when it was set.
 
 ### Allowed sites
 
@@ -299,27 +302,35 @@ facedown allow GITHUB_TOKEN api.github.com
 - The list is protected by the encryption: if someone adds a site by editing
   `.env.facedown` by hand, that key stops working instead of being sent there.
 
-### Approved commands
+### Commands ask you first
 
-A key can be limited to the commands that need it:
+Before a command gets a key, a window shows you the exact command, the folder it
+runs in, and why the AI wants it (in the AI's own words, so read the command
+too). You choose:
+
+- **Allow once**: this one time.
+- **Always allow**: this exact command, in the vault's folder, does not ask
+  again. Good for `npm start`. Offered only when it can be remembered.
+- **Cancel**: nothing runs.
+
+Without a window or terminal to ask in, the command is refused. You can also
+decide beforehand:
 
 ```bash
-facedown limit DB_PASSWORD -- npm run migrate
+facedown limit DB_PASSWORD -- npm run migrate   # always allow this one
 ```
 
-You approve the command in a window, which shows the exact text and the folder.
-From then on, `run` and `run_with_secrets` give the key only to that command,
-written exactly the same and run in the vault's folder.
+- `--remove -- command` makes that command ask again.
+- `facedown limit NAME --none`: no command gets it, and none can ask. Use this
+  for a key that is only meant for `http_request`.
+- `facedown limit NAME --any`: never ask, for any command (asks you once).
+  `--ask` goes back to asking.
+- Your choices are part of the encryption, like the allowed sites. Adding one by
+  hand to the file does nothing, or breaks the key.
 
-- Run it again to approve another command; `--remove -- command` takes one off.
-- `facedown limit NAME --none`: no command gets it. Use this for a key that is
-  only meant for `http_request`.
-- `facedown limit NAME --any` lifts the limit (asks you first).
-- The list is part of the encryption, like the allowed sites: editing it by
-  hand breaks the key.
-
-This prevents accidents, it is not a sandbox. `npm run migrate` runs whatever
-`package.json` says, and an AI that can edit your files can change that.
+This is a check by a person, not a sandbox. `npm run migrate` runs whatever
+`package.json` says, and an AI that can edit your files can change that after
+you allowed it. Use "Always allow" only for commands you would run yourself.
 
 ### Moving to another computer
 
@@ -407,17 +418,16 @@ it (setup for Cursor, VS Code and Claude Desktop: [docs/CLIENTS.md](docs/CLIENTS
 claude mcp add facedown -- facedown mcp
 ```
 
-The agent gets eight tools:
+The agent gets six tools:
 
 | Tool | What it does |
 |------|--------------|
 | `list_keys` | Which vault file is in use, plus names, notes and allowed sites. Never values. |
 | `add_key` | Opens a private window where **you** type the value. |
-| `run_with_secrets` | Runs a command with the chosen keys as environment variables (in `cmd.exe` on Windows, so `%NAME%`). Output is cleaned. The command also gets the AI app's own environment variables, which facedown does not hide. |
+| `run_with_secrets` | Asks **you** in a window, then runs a command with the chosen keys as environment variables (in `cmd.exe` on Windows, so `%NAME%`). Output is cleaned. The command also gets the AI app's own environment variables, which facedown does not hide. |
 | `http_request` | Sends a web request with `{{KEY_NAME}}` filled in. Only to allowed sites, HTTPS only, redirects not followed, response cleaned. |
 | `allow_hosts` | Adds or removes allowed sites. Adding opens a confirmation window; nothing changes unless **you** click Allow. |
-| `limit_key` | Limits a key to approved commands. Approving one opens a confirmation window. |
-| `check_key` | Says what may be wrong with a key that doesn't work (length, quotes around it, a `<placeholder>` left in), so the agent needs no script of its own for that. |
+
 | `remove_key` | Deletes a secret. Opens a confirmation window; nothing is deleted unless **you** click Delete. |
 
 If you open this repo itself in Claude Code, `.mcp.json` and
@@ -454,12 +464,14 @@ real barrier.
 
 Other limits:
 
-- **Facts about a value are not hidden, only the value.** A program can print
-  how long a key is, or whether it starts with `a`. Asked often enough, such
-  questions give away the whole value
-  ([#43](https://github.com/necromancer124/facedown/issues/43)). For a key that
-  matters, use `facedown limit`, or `--none` and `http_request`. `facedown log`
-  shows which commands got a key.
+- **A command you allow gets the real value.** It can print facts about it, like
+  its length or whether it starts with `a`, and one script can print enough of
+  them to give the whole value away
+  ([#43](https://github.com/necromancer124/facedown/issues/43)). facedown can't
+  tell such a script from a normal one, which is why it shows you the command.
+  If you can't tell what it does, click Cancel. For a key that matters, use
+  `facedown limit NAME --none` and `http_request`. `facedown log` shows which
+  commands got a key.
 - Values must be at least 8 characters. Hiding a short value gives it away
   (`test` masked inside `testing` shows what it is), so shorter ones are
   refused unless `--allow-short` is given. Only use that for things that

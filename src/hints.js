@@ -1,10 +1,7 @@
-// Common mistakes in a saved value, found without showing it.
+// Common mistakes in a value, for the USER to see while they save it.
 //
-// An agent that debugs a login problem would otherwise write its own script
-// that prints facts about the value (#43). This is a short, fixed list of
-// questions instead: it can't be asked anything else, so it can't be used to
-// guess a value piece by piece. Never add a hint that depends on input from
-// the caller, or that quotes any part of the value.
+// Never return these to a caller the AI can read (a tool result, the output of
+// a command): facts about a value help to guess it (#43).
 
 const DATABASE = ['mongodb', 'mongodb+srv', 'postgres', 'postgresql', 'mysql', 'mariadb', 'redis', 'rediss', 'amqp', 'amqps'];
 const SCHEMES = [...DATABASE, 'http', 'https', 'ftp', 'sftp', 'ssh', 'smtp', 'smtps', 'ws', 'wss'];

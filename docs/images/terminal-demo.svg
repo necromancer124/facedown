@@ -30,6 +30,6 @@
     <text x="24" y="318" class="o">facedown: note: hid the value of GITHUB_TOKEN (2x) in the output.</text>
 
     <text x="24" y="360"><tspan class="p">$</tspan><tspan class="c"> facedown check</tspan></text>
-    <text x="24" y="386"><tspan class="o">GITHUB_TOKEN  </tspan><tspan class="g">ok</tspan><tspan class="o">      length 40  fingerprint 7c2e91d4</tspan></text>
+    <text x="24" y="386"><tspan class="o">GITHUB_TOKEN  </tspan><tspan class="g">ok</tspan><tspan class="o">      set today</tspan></text>
   </g>
 </svg>

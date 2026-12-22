@@ -109,6 +109,6 @@ Restart Claude Desktop. To switch projects, change `FACEDOWN_DIR`.
 ## Any other MCP client
 
 Run `facedown mcp` (or `npx -y facedown mcp`) as a stdio server, with
-`FACEDOWN_DIR` set to your project folder. The eight tools are described in the
+`FACEDOWN_DIR` set to your project folder. The six tools are described in the
 [README](../README.md#for-other-ai-agents-mcp-server) and
 [docs/STABILITY.md](STABILITY.md).

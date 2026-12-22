@@ -11,7 +11,7 @@ import { keyProtection } from './keystore.js';
 import { TOOLS } from './mcp.js';
 import { canPromptInWindow, windowBackend } from './prompt.js';
 import { checkForUpdate, updateCheckEnabled } from './update.js';
-import { MIN_VALUE_LENGTH, Vault, describeAge } from './vault.js';
+import { Vault, describeAge } from './vault.js';
 import { VERSION } from './version.js';
 
 const CLI = fileURLToPath(new URL('./cli.js', import.meta.url));
@@ -100,11 +100,11 @@ export async function runDoctor({ skipNetwork = false, skipMcp = false } = {}) {
       }
       if (keyOk && vault.entries.size) {
         const broken = [];
-        const short = [];
+
         const old = [];
         for (const [name, entry] of vault.entries) {
           try {
-            if (vault.inspect(name).length < MIN_VALUE_LENGTH) short.push(name);
+            vault.verify(name);
           } catch {
             broken.push(name);
           }
@@ -112,7 +112,7 @@ export async function runDoctor({ skipNetwork = false, skipMcp = false } = {}) {
         }
         if (broken.length) fail(`Cannot decrypt ${broken.join(', ')}: changed by hand, or made on another computer. See docs/FAQ.md.`);
         else ok(vault.entries.size === 1 ? 'The key decrypts' : `All ${vault.entries.size} keys decrypt`);
-        if (short.length) warn(`Short values (under ${MIN_VALUE_LENGTH} characters, hidden less well): ${short.join(', ')}`);
+
         if (old.length) warn(`Not changed for a long time, consider rotating: ${old.join(', ')}`);
         const noSites = vault.list().filter((k) => !k.allow.length).map((k) => k.name);
         if (noSites.length) ok(`Keys that may go to no site yet (fine for run, not for http_request): ${noSites.join(', ')}`);

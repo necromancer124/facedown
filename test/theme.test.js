@@ -62,7 +62,7 @@ test('window: fits on a command line, and builds with hostile text shown as plai
     "[Console]::OutputEncoding = [Text.Encoding]::UTF8; [Console]::Out.Write((@($ui.Heading.Text, $ui.Details.Text, $ui.Items.Children[1].Child.Text, $ui.Ok.IsDefault, $ui.Cancel.IsDefault) -join '|'))";
   for (const mode of ['confirm', 'password']) {
     const r = spawnSync('powershell.exe', ['-NoProfile', '-STA', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-      env: { ...process.env, FACEDOWN_WINDOW_MODE: mode, FACEDOWN_WINDOW_TITLE: nasty, FACEDOWN_WINDOW_DETAILS: nasty, FACEDOWN_WINDOW_ITEMS: `one\n${nasty}`, FACEDOWN_WINDOW_NOTE: '', FACEDOWN_WINDOW_OK: 'Allow', FACEDOWN_WINDOW_COLORS: JSON.stringify(THEMES.claude), FACEDOWN_PROMPT_TIMEOUT: '0' },
+      env: { ...process.env, FACEDOWN_WINDOW_MODE: mode, FACEDOWN_WINDOW_TITLE: nasty, FACEDOWN_WINDOW_DETAILS: nasty, FACEDOWN_WINDOW_ITEMS: JSON.stringify(['one', nasty]), FACEDOWN_WINDOW_NOTE: '', FACEDOWN_WINDOW_OK: 'Allow', FACEDOWN_WINDOW_COLORS: JSON.stringify(THEMES.claude), FACEDOWN_PROMPT_TIMEOUT: '0' },
       encoding: 'utf8',
       windowsHide: true,
     });

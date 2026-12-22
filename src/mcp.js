@@ -5,17 +5,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
 import { httpRequest } from './http.js';
-import {
-  PromptCancelled,
-  canPromptInWindow,
-  confirmAnyCommand,
-  confirmCommands,
-  confirmDelete,
-  confirmNewHosts,
-  describeKeyForPrompt,
-  promptWindow,
-} from './prompt.js';
-import { LEGACY_FILE_NAME, normalizeCommands, normalizeHosts, siteCovers, splitRule } from './format.js';
+import { approveRun, askValue, cleanReason } from './approve.js';
+import { PromptCancelled, canPromptInWindow, confirmDelete, confirmNewHosts } from './prompt.js';
+import { LEGACY_FILE_NAME, normalizeHosts, siteCovers, splitRule } from './format.js';
 import { leakMessage } from './redact.js';
 import { describeUse, startSecretProxy } from './proxy.js';
 import { findKeyExpansions, keyOnCommandLineMessage, runCaptured } from './run.js';
@@ -72,16 +64,19 @@ export const TOOLS = [
     name: 'run_with_secrets',
     description:
       `Run a command in ${process.platform === 'win32' ? 'cmd.exe' : '/bin/sh'} with the named keys as environment variables. ` +
-      'For web APIs prefer http_request. Read a key inside the program (process.env.NAME, os.environ["NAME"]): ' +
+      'For web APIs prefer http_request. The USER sees the exact command and your reason in a window and must allow it, so ' +
+      'keep it short and readable. If they refuse, do not try another way. Read a key inside the program (process.env.NAME, os.environ["NAME"]): ' +
       `expanding it in the command itself (${process.platform === 'win32' ? '%NAME%' : '$NAME'}) is refused, other programs could read it there. ` +
       'The command gets the real value and only its OUTPUT is cleaned (***NAME***): files it writes and data it sends are not. ' +
-      'Facts about a key (length, first characters) are not hidden: never print them, use check_key. ' +
+      'Never print facts about a key (its length, its characters, what it contains): if one does not work, ask the user to ' +
+      'add it again. ' +
       "The command also inherits this app's own environment, which is NOT hidden: do not print it all.",
     inputSchema: {
       type: 'object',
       properties: {
         command: { type: 'string' },
         keys: { type: 'array', items: { type: 'string' }, description: 'Names of the keys the command needs' },
+        reason: { type: 'string', description: 'Always give this: why the command needs the key, in one plain sentence for the user' },
         cwd: { type: 'string', description: 'Default: the vault folder' },
         timeout_seconds: { type: 'number', description: 'Default 120' },
         stdin_key: {
@@ -131,33 +126,13 @@ export const TOOLS = [
         name: { type: 'string' },
         add: { type: 'array', items: { type: 'string' }, description: 'Like "api.github.com", "*.example.com", or narrower with a path: "api.github.com/repos/me"' },
         remove: { type: 'array', items: { type: 'string' } },
+        reason: { type: 'string', description: 'Why, in one plain sentence. Shown to the user' },
         minutes: { type: 'number', description: 'Allow the `add` hosts only this long (max 43200). Prefer this for a single task' },
       },
       required: ['name'],
     },
   },
-  {
-    name: 'limit_key',
-    description:
-      'Limit a key to approved commands: run_with_secrets then gives it only to those, written exactly the same, in the vault ' +
-      'folder. Use when the user asks, or when a command was BLOCKED. Adding a command or lifting the limit needs the user to ' +
-      'click Allow in a window. It prevents accidents, it is not a sandbox.',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        name: { type: 'string' },
-        add: { type: 'array', items: { type: 'string' }, description: 'Like ["npm run migrate"], at most 5' },
-        remove: { type: 'array', items: { type: 'string' } },
-        mode: { type: 'string', enum: ['none', 'any'], description: 'Instead of add/remove. none: no command gets the key. any: lift the limit' },
-      },
-      required: ['name'],
-    },
-  },
-  {
-    name: 'check_key',
-    description: 'When a key does not work: does it decrypt, its length, and common mistakes (quotes, spaces, a <placeholder> left in). Never the value.',
-    inputSchema: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] },
-  },
+
 ];
 
 export async function serveMcp() {
@@ -287,16 +262,13 @@ export async function serveMcp() {
         const created = !file;
         const vault = withKeyCache(file ? Vault.load(file) : Vault.init(createIn));
         const old = vault.entries.get(name);
-        const value = await promptWindow(
-          name,
-          describeKeyForPrompt({
-            description: description ?? old?.description,
-            allow: allow ?? vault.keptAllow(name),
-            previousAllow: vault.keptAllow(name),
-            replacing: Boolean(old),
-          }),
-          180
-        );
+        const value = await askValue(name, {
+          description: description ?? old?.description,
+          allow: allow ?? vault.keptAllow(name),
+          previousAllow: vault.keptAllow(name),
+          replacing: Boolean(old),
+          timeoutSeconds: 180,
+        });
         const fresh = withKeyCache(Vault.load(vault.file));
         try {
           fresh.set(name, value, { description, allow });
@@ -333,7 +305,7 @@ export async function serveMcp() {
       return `Deleted ${name}.`;
     },
 
-    async allow_hosts({ name, add = [], remove = [], minutes }) {
+    async allow_hosts({ name, add = [], remove = [], reason, minutes }) {
       if (!Array.isArray(add) || !Array.isArray(remove)) throw new Error('add and remove must be lists of hosts');
       if (minutes !== undefined && (typeof minutes !== 'number' || !(minutes >= 1) || minutes > 43200)) {
         throw new Error('minutes must be a number from 1 to 43200 (30 days)');
@@ -354,7 +326,7 @@ export async function serveMcp() {
         // One window at a time, shared with add_key.
         const forText = minutes === undefined ? undefined : minutes % 60 === 0 ? `${minutes / 60} hour${minutes === 60 ? '' : 's'}` : `${minutes} minutes`;
         const turn = promptQueue.then(() =>
-          confirmNewHosts(name, adding, { description: vault.entries.get(name).description, forText })
+          confirmNewHosts(name, adding, { description: vault.entries.get(name).description, forText, reason: cleanReason(reason) })
         );
         promptQueue = turn.catch(() => {});
         let approved;
@@ -374,52 +346,7 @@ export async function serveMcp() {
       return now.length ? `${name} may now be sent to: ${describeAllow(now)}` : `${name} may not be sent to any site now.`;
     },
 
-    async limit_key({ name, add = [], remove = [], mode }) {
-      if (mode !== undefined && mode !== 'none' && mode !== 'any') throw new Error('mode must be "none" or "any"');
-      const adding = normalizeCommands(add);
-      const removing = normalizeCommands(remove);
-      if (mode ? adding.length || removing.length : !adding.length && !removing.length) {
-        throw new Error('give commands to add or remove, or a mode');
-      }
-      if (adding.length > 5) throw new Error('approve at most 5 commands at a time, so the user can read them');
-      const vault = openVault();
-      if (!vault.has(name)) throw new Error(`no key named ${name}`);
-      const { description, commands: current } = vault.entries.get(name);
-      if (removing.length && !current && !adding.length) throw new Error(`${name} is not limited: any command may use it`);
-      const fresh = adding.filter((c) => !current?.includes(c));
-
-      let ask = null;
-      if (mode === 'any' && current) ask = () => confirmAnyCommand(name, { description });
-      else if (fresh.length) ask = () => confirmCommands(name, fresh, { description, folder: path.dirname(vault.file) });
-      if (ask) {
-        const turn = promptQueue.then(ask); // one window at a time
-        promptQueue = turn.catch(() => {});
-        let approved;
-        try {
-          approved = await turn;
-        } catch (err) {
-          if (err instanceof PromptCancelled) return `Not changed: ${err.message}.`;
-          throw err;
-        }
-        if (!approved) return 'Not changed: the user did not approve it.';
-      }
-
-      const next = mode === 'any' ? null : mode === 'none' ? [] : [...(current ?? []), ...fresh].filter((c) => !removing.includes(c));
-      const saved = withKeyCache(Vault.load(vault.file));
-      saved.setCommands(name, next);
-      remember(saved);
-      return `${name}: ${describeCommands(saved.entries.get(name).commands)}`;
-    },
-
-    async check_key({ name }) {
-      const vault = openVault();
-      const { length, hints } = vault.inspect(name);
-      remember(vault);
-      const notes = hints.length ? hints.map((h) => `- the value ${h}`).join('\n') : 'No common mistake found.';
-      return `${name} decrypts. Length: ${length} characters.\n${notes}`;
-    },
-
-    async run_with_secrets({ command, keys, cwd, timeout_seconds, stdin_key: stdinKey, proxy: useProxy }) {
+    async run_with_secrets({ command, keys, reason, cwd, timeout_seconds, stdin_key: stdinKey, proxy: useProxy }) {
       if (typeof command !== 'string' || !command.trim()) throw new Error('command is required');
       if (stdinKey !== undefined && typeof stdinKey !== 'string') throw new Error('stdin_key must be one key name');
       if (!Array.isArray(keys) || (!keys.length && !stdinKey)) throw new Error('keys must list at least one key name');
@@ -434,7 +361,16 @@ export async function serveMcp() {
       const vault = openVault();
       const vaultDir = path.dirname(vault.file);
       const runIn = cwd ? path.resolve(vaultDir, cwd) : vaultDir;
-      vault.checkCommand(needed, command, runIn);
+      for (const name of needed) if (!vault.has(name)) throw new Error(`no key named ${name}`);
+      await approveRun(vault, needed, command, runIn, {
+        reason,
+        proxy: useProxy === true,
+        ask: (question) => {
+          const turn = promptQueue.then(question); // one window at a time
+          promptQueue = turn.catch(() => {});
+          return turn;
+        },
+      });
       const secrets = vault.reveal(needed);
       remember(vault);
       let proxy = null;

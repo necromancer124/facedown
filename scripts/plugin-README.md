@@ -21,8 +21,8 @@ Needs Node 20 or newer. Works on Windows, macOS and Linux.
 
 ## What you get
 
-- An MCP server with eight tools: `list_keys`, `add_key`, `check_key`,
-  `remove_key`, `allow_hosts`, `limit_key`, `http_request`, `run_with_secrets`.
+- An MCP server with six tools: `list_keys`, `add_key`, `remove_key`,
+  `allow_hosts`, `http_request`, `run_with_secrets`.
 - Slash commands: `/keys`, `/addKey`, `/removeKey`, `/allowSite`,
   `/removeSite`.
 

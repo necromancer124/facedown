@@ -61,9 +61,9 @@ NAME=enc:v3:<base64url>
 | `facedown list` (also `ls`) | `--json` |
 | `facedown rm NAME` (also `remove`) | |
 | `facedown allow NAME host…` | `--clear`, `--for` |
-| `facedown limit NAME -- command` | `--remove`, `--none`, `--any` |
+| `facedown limit NAME -- command` | `--remove`, `--none`, `--any`, `--ask` |
 | `facedown check [NAME…]` | |
-| `facedown run -- command` | `--keys`, `--all-keys`, `--stdin`, `--strict`, `--quiet`, `--proxy` (experimental) |
+| `facedown run -- command` | `--keys`, `--all-keys`, `--stdin`, `--reason`, `--strict`, `--quiet`, `--proxy` (experimental) |
 | `facedown export FILE` | |
 | `facedown import FILE` (an export, or a `.env` file) | `--keep` |
 | `facedown theme [NAME]` | `--accent` |
@@ -75,7 +75,10 @@ NAME=enc:v3:<base64url>
 
 - `list --json` prints an array of `{ "name", "description", "allow",
   "temporary", "commands", "set" }`. Fields may be added, never removed or
-  renamed. `commands` is `null` when any command may use the key.
+  renamed. `commands` is `null` when every command asks the user, `[]` when
+  none may use the key, `["*"]` when all may without asking, and otherwise the
+  list of commands that don't have to ask.
+- `run` asks the user before a command gets a key, and fails when it can't.
 - `log --json` prints an array of `{ "t", "key", "via", "host"?, "command"?,
   "count"? }`, newest first. The log is `~/.facedown/use-log.jsonl`.
 - Exit codes: `0` success, `1` error or cancelled, `97` a secret was printed
@@ -94,12 +97,10 @@ decrypts a secret value.
 |---|---|
 | `list_keys` | none |
 | `add_key` | **`name`**, `description`, `allow` |
-| `run_with_secrets` | **`command`**, **`keys`**, `cwd`, `timeout_seconds`, `stdin_key`, `proxy` (experimental) |
+| `run_with_secrets` | **`command`**, **`keys`**, `reason`, `cwd`, `timeout_seconds`, `stdin_key`, `proxy` (experimental) |
 | `http_request` | **`url`**, `method`, `headers`, `body` |
 | `remove_key` | **`name`** |
-| `allow_hosts` | **`name`**, `add`, `remove`, `minutes` |
-| `limit_key` | **`name`**, `add`, `remove`, `mode` |
-| `check_key` | **`name`** |
+| `allow_hosts` | **`name`**, `add`, `remove`, `reason`, `minutes` |
 
 Placeholders in `http_request` keep the form `{{KEY_NAME}}`. The text a tool
 returns is for the agent to read, not for a program to parse, and may be

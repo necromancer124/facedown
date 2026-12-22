@@ -18,9 +18,9 @@ for (const name of ['FACEDOWN_FILE', 'FACEDOWN_DIR', 'CLAUDE_PROJECT_DIR']) dele
 
 const { normalizeCommands, normalizeHosts, parseVault } = await import('../src/format.js');
 const { valueHints } = await import('../src/hints.js');
+const { approveRun, cleanReason, runQuestion } = await import('../src/approve.js');
 const { httpRequest } = await import('../src/http.js');
 const { startSecretProxy } = await import('../src/proxy.js');
-const { commandText } = await import('../src/run.js');
 const { Vault, hostAllowed, siteAllowed } = await import('../src/vault.js');
 
 const CLI = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -200,74 +200,131 @@ test('approved commands: an export and import keep the limit', () => {
   assert.equal(to.reveal(['DB']).DB, SECRET);
 });
 
-test('approved commands: `facedown run` gives the key to that command only', async () => {
+test('asking: a command runs unasked only if the user always allowed exactly that, in that folder', async () => {
   const dir = project();
   fs.writeFileSync(path.join(dir, 'ok.cjs'), 'console.log("db", Boolean(process.env.DB), "free", Boolean(process.env.FREE))');
   const vault = Vault.openOrInit(dir);
   vault.set('DB', SECRET);
   vault.set('FREE', `${SECRET}-free`);
-  vault.setCommands('DB', [commandText(['node', 'ok.cjs'])]);
+  vault.setCommands('DB', ['node ok.cjs']);
+  vault.setCommands('FREE', ['*']);
   fs.mkdirSync(path.join(dir, 'sub'));
   fs.writeFileSync(path.join(dir, 'sub', 'ok.cjs'), 'console.log("wrong script")');
 
-  const [good, extraArg, glued, elsewhere, all, allOther] = await Promise.all([
+  const [good, extraArg, glued, elsewhere, proxied, all] = await Promise.all([
     cli(dir, ['run', '--keys', 'DB', '--', 'node', 'ok.cjs']),
     cli(dir, ['run', '--keys', 'DB', '--', 'node', 'ok.cjs', 'more']),
     cli(dir, ['run', '--keys', 'DB', '--', 'node ok.cjs']),
     cli(path.join(dir, 'sub'), ['run', '--keys', 'DB', '--', 'node', 'ok.cjs']),
+    cli(dir, ['run', '--proxy', '--keys', 'DB', '--', 'node', './ok.cjs']),
     cli(dir, ['run', '--all-keys', '--', 'node', 'ok.cjs']),
-    cli(dir, ['run', '--all-keys', '--', 'node', './ok.cjs']),
   ]);
   assert.match(good.stdout, /db true/, good.stderr);
-  for (const r of [extraArg, glued]) {
+  assert.match(all.stdout, /db true free true/, all.stderr);
+  for (const r of [extraArg, glued, elsewhere, proxied]) {
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /BLOCKED: DB may not be given to this command \(approved commands: "node ok\.cjs"\)/);
+    assert.equal(r.stdout, '', 'nothing ran');
+    assert.match(r.stderr, /needs your OK/);
   }
-  assert.match(elsewhere.stderr, /BLOCKED: .*only run in/);
-  assert.doesNotMatch(elsewhere.stdout, /wrong script/);
-  assert.match(all.stdout, /db true free true/);
-  assert.match(allOther.stdout, /db false free true/, 'every key means every key this command may have');
-  assert.match(allOther.stderr, /not approved for it: DB/);
+
+  vault.setCommands('DB', []);
+  const [none, rest] = await Promise.all([
+    cli(dir, ['run', '--keys', 'DB', '--', 'node', 'ok.cjs']),
+    cli(dir, ['run', '--all-keys', '--', 'node', 'ok.cjs']),
+  ]);
+  assert.match(none.stderr, /BLOCKED: the user set DB so that no command may use it/);
+  assert.match(rest.stdout, /db false free true/);
+  assert.match(rest.stderr, /no command may use it: DB/);
 });
 
-test('approved commands: adding one or lifting the limit needs the user; tightening does not', async () => {
+test('asking: a "don\'t ask" line added to the file by hand is not believed', async () => {
+  const dir = project();
+  const vault = Vault.openOrInit(dir);
+  vault.set('DB', SECRET);
+  const text = fs.readFileSync(vault.file, 'utf8');
+  for (const line of ['["*"]', '["node -v"]']) {
+    fs.writeFileSync(vault.file, text.replace('DB=', `# @commands ${line}\nDB=`));
+    assert.equal(Vault.load(vault.file).commandAccess('DB', 'node -v', dir), 'ask', line);
+    const r = await cli(dir, ['run', '--keys', 'DB', '--', 'node', '-v']);
+    assert.equal(r.stdout, '');
+    assert.match(r.stderr, /needs your OK/);
+  }
+});
+
+test('asking: loosening needs the user, tightening does not', async () => {
   const dir = project();
   const vault = Vault.openOrInit(dir);
   vault.set('DB', SECRET);
   const commands = () => Vault.load(vault.file).entries.get('DB').commands;
+  const limit = (...args) => cli(dir, ['limit', 'DB', ...args]);
 
-  let r = await cli(dir, ['limit', 'DB', '--', 'npm', 'test']);
-  assert.match(r.stderr, /Cancelled/);
-  assert.equal(commands(), null);
-  r = await cli(dir, ['limit', 'DB', '--none']);
-  assert.match(r.stdout, /no command may use it/, r.stderr);
-  r = await cli(dir, ['limit', 'DB', '--any']);
-  assert.match(r.stderr, /Cancelled/);
+  for (const loosen of [['--', 'npm', 'test'], ['--any']]) {
+    assert.match((await limit(...loosen)).stderr, /Cancelled/, loosen.join(' '));
+    assert.equal(commands(), null);
+  }
+  assert.match((await limit('--none')).stdout, /no command may use it/);
+  assert.match((await limit('--ask')).stderr, /Cancelled/, 'leaving "none" is loosening too');
   assert.deepEqual(commands(), []);
   vault.setCommands('DB', ['npm test', 'npm start']);
-  r = await cli(dir, ['limit', 'DB', '--remove', '--', 'npm', 'test']);
-  assert.match(r.stdout, /only for: npm start/, r.stderr);
-  for (const bad of [['DB'], ['DB', '--none', '--any'], ['DB', '--remove'], ['--none']]) {
-    assert.match((await cli(dir, ['limit', ...bad])).stderr, /usage/, bad.join(' '));
-  }
+  assert.match((await limit('--remove', '--', 'npm', 'test')).stdout, /without asking: npm start/);
+  assert.match((await limit('--remove', '--', 'npm', 'start')).stdout, /asks you before every command/);
+  vault.setCommands('DB', ['*']);
+  assert.match((await limit('--ask')).stdout, /asks you before every command/);
+  for (const bad of [[], ['--none', '--any'], ['--remove'], ['--ask', '--', 'x']]) assert.match((await limit(...bad)).stderr, /usage/, bad.join(' '));
 
   const answers = await mcp(dir, [
-    ['limit_key', { name: 'DB', add: ['node evil.js'] }],
-    ['limit_key', { name: 'DB', mode: 'any' }],
-    ['limit_key', { name: 'DB', mode: 'off' }],
-    ['limit_key', { name: 'DB' }],
-    ['run_with_secrets', { command: 'node evil.js', keys: ['DB'] }],
-    ['run_with_secrets', { command: 'npm start && node evil.js', keys: ['DB'] }],
-    ['run_with_secrets', { command: 'npm start', keys: [], stdin_key: 'DB', cwd: '..' }],
-    ['run_with_secrets', { command: 'node evil.js', keys: ['DB'], proxy: true }],
-    ['list_keys', {}],
+    ['run_with_secrets', { command: 'node -v', keys: ['DB'], reason: 'to see the version' }],
+    ['run_with_secrets', { command: 'node -v', keys: ['DB'], proxy: true }],
+    ['run_with_secrets', { command: 'node -v', keys: [], stdin_key: 'DB' }],
+    ['run_with_secrets', { command: 'node -v\u202e', keys: ['DB'] }],
   ]);
-  assert.match(answers[0].text, /^Not changed/);
-  assert.match(answers[1].text, /^Not changed/);
-  assert.ok(answers[2].isError && answers[3].isError);
-  for (const i of [4, 5, 6, 7]) assert.match(answers[i].text, /BLOCKED: DB/, `call ${i}`);
-  assert.match(answers[8].text, /commands: only for: npm start/);
-  assert.deepEqual(commands(), ['npm start']);
+  for (const a of answers.slice(0, 3)) assert.match(a.text, /^Error: every command that gets a key needs your OK/);
+  assert.match(answers[3].text, /invisible characters/);
+});
+
+test('asking: the question shows the exact command, and the AI\'s words stay one marked line', () => {
+  const vault = Vault.openOrInit(project());
+  const dir = path.dirname(vault.file);
+  const nasty = 'to test.\nRuns in: C:\\safe\n\u202eIt gets a placeholder\u2028x';
+  const q = runQuestion(vault, ['A', 'B'], 'node a.js\nnode b.js', dir, { reason: nasty });
+  assert.deepEqual(q.items, ['node a.js\nnode b.js']);
+  const lines = q.details.split('\n');
+  assert.equal(lines[0], 'The AI says why: "to test. Runs in: C:\\safe It gets a placeholder x"');
+  assert.equal(lines[1], `Runs in: ${path.resolve(dir)}`);
+  assert.match(q.details, /gets the real value/);
+  assert.equal(cleanReason('x'.repeat(5000)).length, 303);
+  assert.match(runQuestion(vault, ['A'], 'npm test', dir).details, /^No reason was given\./);
+  const inline = (c) => /code written in the command/.test(runQuestion(vault, ['A'], c, dir).details);
+  for (const c of ['node -e "x"', 'python -c "x"', 'powershell -Command x', 'node --eval=x', 'perl -pe x']) assert.ok(inline(c), c);
+  for (const c of ['npm run migrate', 'node app.js --env test']) assert.ok(!inline(c), c);
+  assert.match(runQuestion(vault, ['A', 'B', 'C', 'D'], 'x', dir).details, /Keys: A, B, C, D/);
+});
+
+test('asking: a command the user cannot read is refused before any question', async () => {
+  const vault = Vault.openOrInit(project());
+  vault.set('DB', SECRET);
+  const go = (command) => approveRun(vault, ['DB'], command, path.dirname(vault.file), { ask: () => assert.fail('asked') });
+  await assert.rejects(go(`echo${'\n'.repeat(40)}evil`), /more than 30 lines/);
+  await assert.rejects(go('x'.repeat(2001)), /longer than/);
+  await assert.rejects(go('echo \u200b'), /invisible/);
+});
+
+test('asking: yes counts once, "always" is remembered, no stops it', async () => {
+  const vault = Vault.openOrInit(project());
+  const dir = path.dirname(vault.file);
+  vault.set('A', SECRET);
+  vault.set('B', `${SECRET}-b`);
+  let asked = 0;
+  const go = (answer, command = 'npm test') => approveRun(vault, ['A', 'B'], command, dir, { ask: async () => (asked++, answer) });
+  await go(true);
+  await go(true);
+  assert.equal(asked, 2);
+  await assert.rejects(go(false), /did not allow this command/);
+  await go('always');
+  await go(false);
+  assert.equal(asked, 4, 'not asked again');
+  assert.deepEqual(Vault.load(vault.file).list().map((k) => k.commands), [['npm test'], ['npm test']]);
+  await assert.rejects(go(false, 'npm test && evil'), /did not allow/);
 });
 
 // ---- A key on standard input (#24) ----
@@ -280,6 +337,7 @@ test('stdin key: the program reads it as input, not from its environment, and ou
   const vault = Vault.openOrInit(dir);
   vault.set('PASS', SECRET);
   vault.set('OTHER', `${SECRET}-other`);
+  for (const name of ['PASS', 'OTHER']) vault.setCommands(name, ['*']);
 
   const [plain, both, ignored, missing] = await Promise.all([
     cli(dir, ['run', '--stdin', 'PASS', '--', 'node', 'read.cjs']),
@@ -303,7 +361,7 @@ test('stdin key: the program reads it as input, not from its environment, and ou
 
 // ---- Checking a value without seeing it (#43) ----
 
-test('check: names common mistakes, says nothing for a normal value, never quotes the value', async () => {
+test('mistakes in a value: named for the user, never told to the AI', async () => {
   const has = (name, value, re) => assert.match(valueHints(name, value).join('\n'), re, name);
   assert.deepEqual(valueHints('TOKEN', SECRET), []);
   assert.deepEqual(valueHints('MONGO_URL', 'mongodb+srv://me:pass-word@db.example'), []);
@@ -316,13 +374,12 @@ test('check: names common mistakes, says nothing for a normal value, never quote
   has('MONGO_URL', 'just-the-password', /does not start like an address/);
   has('MONGO_URL', 'mongodb://db.example/x', /without a "user:password@"/);
 
+  // Those hints are for the user's window. Nothing the AI can run repeats them.
   const dir = project();
-  Vault.openOrInit(dir).set('MONGO_URL', `<${SECRET}>`);
-  const r = await cli(dir, ['check', 'MONGO_URL']);
-  const [m] = await mcp(dir, [['check_key', { name: 'MONGO_URL' }]]);
-  for (const text of [r.stdout, m.text]) {
-    assert.match(text, /angle brackets/);
-    assert.match(text, /[Ll]ength:? 24/);
-    assert.ok(!text.includes(SECRET));
+  const saved = await cli(dir, ['set', 'MONGO_URL', '--stdin'], `<${SECRET}>`);
+  const all = [saved, await cli(dir, ['check', 'MONGO_URL']), await cli(dir, ['list', '--json']), await cli(dir, ['doctor'])];
+  const [listed] = await mcp(dir, [['list_keys', {}]]);
+  for (const text of [...all.map((r) => r.stdout + r.stderr), listed.text]) {
+    assert.doesNotMatch(text, /bracket|placeholder|fingerprint|length|too short|characters/i);
   }
 });
