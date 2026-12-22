@@ -19,6 +19,7 @@ import { LEGACY_FILE_NAME, normalizeCommands, normalizeHosts, siteCovers, splitR
 import { leakMessage } from './redact.js';
 import { describeUse, startSecretProxy } from './proxy.js';
 import { findKeyExpansions, keyOnCommandLineMessage, runCaptured } from './run.js';
+import { setClient } from './theme.js';
 import { logRun } from './uselog.js';
 import { Vault, describeAge, describeAllow, describeCommands } from './vault.js';
 import {
@@ -489,6 +490,7 @@ export async function serveMcp() {
     switch (method) {
       case 'initialize': {
         const asked = params?.protocolVersion;
+        setClient(params?.clientInfo?.name); // so the windows can match the app
         return reply({
           protocolVersion: PROTOCOL_VERSIONS.includes(asked) ? asked : PROTOCOL_VERSIONS[0],
           capabilities: { tools: {} },

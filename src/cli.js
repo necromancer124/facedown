@@ -22,6 +22,7 @@ import {
 import { MIN_REDACT_LENGTH, describeHits, leakMessage } from './redact.js';
 import { describeUse, startSecretProxy } from './proxy.js';
 import { commandText, findKeyExpansions, keyOnCommandLineMessage, runStreaming } from './run.js';
+import { THEMES, detectTheme, saveTheme, savedTheme } from './theme.js';
 import { formatUseLog, logRun, readUseLog } from './uselog.js';
 import { EXPORT_FORMAT, MIN_PASSPHRASE_LENGTH, decryptExport, encryptExport } from './transfer.js';
 import { MIN_VALUE_LENGTH, Vault, describeAge, describeAllow, describeCommands, withLock } from './vault.js';
@@ -90,6 +91,9 @@ Usage:
   facedown doctor                       check the setup and say what's wrong
   facedown log [NAME] [--limit N]       when each key was used, by which tool,
                                          for which site (never the value)
+  facedown theme [auto|claude|codex|facedown] [--accent "#RRGGBB"]
+                                         how the windows look (Windows). auto, the
+                                         default, matches the app that opens them
   facedown migrate                      rename an old .aienv vault (from before
                                          the rename) to ${FILE_NAME}
   facedown mcp                          start the MCP server (for AI agents)
@@ -618,6 +622,16 @@ async function main() {
     case 'import':
       await cmdImport(args);
       break;
+    case 'theme': {
+      const accent = takeOption(args, '--accent');
+      const [name, extra] = args;
+      if (extra !== undefined) throw new Error(`usage: facedown theme [auto|${Object.keys(THEMES).join('|')}] [--accent "#RRGGBB"]`);
+      if (name !== undefined || accent !== undefined) saveTheme(name ?? savedTheme().name, accent);
+      const now = savedTheme();
+      console.log(`Theme: ${now.name}${now.name === 'auto' ? ` (here: ${detectTheme()})` : ''}${now.accent ? `, accent ${now.accent}` : ''}`);
+      if (process.platform !== 'win32') console.log('On this system the windows are the system\'s own, so the theme changes nothing.');
+      break;
+    }
     case 'migrate':
       cmdMigrate();
       break;

@@ -38,6 +38,7 @@ const COMMANDS = {
   run: ['--keys', '--stdin', '--all-keys', '--strict', '--quiet', '--proxy'],
   export: [],
   import: ['--keep'],
+  theme: ['--accent'],
   migrate: [],
   doctor: [],
   log: ['--limit', '--json'],

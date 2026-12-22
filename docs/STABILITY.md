@@ -66,6 +66,7 @@ NAME=enc:v3:<base64url>
 | `facedown run -- command` | `--keys`, `--all-keys`, `--stdin`, `--strict`, `--quiet`, `--proxy` (experimental) |
 | `facedown export FILE` | |
 | `facedown import FILE` (an export, or a `.env` file) | `--keep` |
+| `facedown theme [NAME]` | `--accent` |
 | `facedown migrate` | |
 | `facedown doctor` | |
 | `facedown log [NAME]` | `--limit`, `--json` |

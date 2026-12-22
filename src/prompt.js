@@ -2,13 +2,15 @@
 //
 //  - In a real terminal: a prompt with hidden typing.
 //  - Without a terminal (the AI started us): a small password window that
-//    appears on the user's screen. Windows uses a PowerShell/WinForms window,
+//    appears on the user's screen. Windows uses a PowerShell/WPF window,
 //    macOS a native dialog (osascript), Linux a zenity dialog (GNOME, KDE and
 //    most desktops have it).
 
 import { spawn, spawnSync } from 'node:child_process';
 import { splitRule } from './format.js';
 import { describeAllow } from './vault.js';
+import { windowColors } from './theme.js';
+import { WINDOW_SCRIPT } from './window-windows.js';
 
 export class PromptCancelled extends Error {
   constructor(message = 'cancelled') {
@@ -84,86 +86,34 @@ export function promptTerminal(label) {
   });
 }
 
-const WINDOW_SCRIPT = `
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-[System.Windows.Forms.Application]::EnableVisualStyles()
-
-$name    = $env:FACEDOWN_PROMPT_NAME
-$details = $env:FACEDOWN_PROMPT_DETAILS
-$timeout = [int]$env:FACEDOWN_PROMPT_TIMEOUT
-$titleText = $env:FACEDOWN_PROMPT_TITLE
-$noteText  = $env:FACEDOWN_PROMPT_NOTE
-$okText    = $env:FACEDOWN_PROMPT_OK
-
-$form = New-Object System.Windows.Forms.Form
-$form.Text = 'facedown'
-$form.ClientSize = New-Object System.Drawing.Size(440, 214)
-$form.StartPosition = 'CenterScreen'
-$form.FormBorderStyle = 'FixedDialog'
-$form.MaximizeBox = $false
-$form.MinimizeBox = $false
-$form.TopMost = $true
-$form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
-
-$title = New-Object System.Windows.Forms.Label
-$title.Location = New-Object System.Drawing.Point(16, 14)
-$title.Size = New-Object System.Drawing.Size(408, 22)
-$title.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
-$title.Text = $titleText
-$title.AutoEllipsis = $true
-
-$info = New-Object System.Windows.Forms.Label
-$info.Location = New-Object System.Drawing.Point(16, 40)
-$info.Size = New-Object System.Drawing.Size(408, 54)
-$info.Text = $details
-
-$box = New-Object System.Windows.Forms.TextBox
-$box.Location = New-Object System.Drawing.Point(16, 100)
-$box.Size = New-Object System.Drawing.Size(408, 24)
-$box.UseSystemPasswordChar = $true
-
-$note = New-Object System.Windows.Forms.Label
-$note.Location = New-Object System.Drawing.Point(16, 132)
-$note.Size = New-Object System.Drawing.Size(408, 20)
-$note.ForeColor = [System.Drawing.SystemColors]::GrayText
-$note.Text = $noteText
-
-$ok = New-Object System.Windows.Forms.Button
-$ok.Text = $okText
-$ok.Location = New-Object System.Drawing.Point(254, 170)
-$ok.Size = New-Object System.Drawing.Size(80, 28)
-$ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
-
-$cancel = New-Object System.Windows.Forms.Button
-$cancel.Text = 'Cancel'
-$cancel.Location = New-Object System.Drawing.Point(344, 170)
-$cancel.Size = New-Object System.Drawing.Size(80, 28)
-$cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
-
-$form.Controls.AddRange(@($title, $info, $box, $note, $ok, $cancel))
-$form.AcceptButton = $ok
-$form.CancelButton = $cancel
-
-$script:timedOut = $false
-$timer = New-Object System.Windows.Forms.Timer
-if ($timeout -gt 0) {
-  $timer.Interval = $timeout * 1000
-  $timer.Add_Tick({ $script:timedOut = $true; $timer.Stop(); $form.Close() })
-  $timer.Start()
+/** Open the Windows window; resolves to what it answered (see window-windows.js). */
+function runWindowsWindow({ mode, title, details, items = [], note = '', okText, timeoutSeconds }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      'powershell.exe',
+      ['-NoProfile', '-STA', '-EncodedCommand', Buffer.from(WINDOW_SCRIPT, 'utf16le').toString('base64')],
+      {
+        env: {
+          ...process.env,
+          FACEDOWN_WINDOW_MODE: mode,
+          FACEDOWN_WINDOW_TITLE: title,
+          FACEDOWN_WINDOW_DETAILS: details ?? '',
+          FACEDOWN_WINDOW_ITEMS: items.join('\n'),
+          FACEDOWN_WINDOW_NOTE: note,
+          FACEDOWN_WINDOW_OK: okText,
+          FACEDOWN_WINDOW_COLORS: JSON.stringify(windowColors()),
+          FACEDOWN_PROMPT_TIMEOUT: String(timeoutSeconds),
+        },
+        stdio: ['ignore', 'pipe', 'ignore'],
+        windowsHide: true, // hides the console only, not the window
+      }
+    );
+    let out = '';
+    child.stdout.on('data', (c) => (out += c.toString('utf8')));
+    child.on('error', reject);
+    child.on('close', () => resolve(out.trim()));
+  });
 }
-$form.Add_Shown({ $form.Activate(); $box.Focus() })
-
-$result = $form.ShowDialog()
-if ($script:timedOut) {
-  [Console]::Out.Write('TIMEOUT')
-} elseif ($result -eq [System.Windows.Forms.DialogResult]::OK) {
-  [Console]::Out.Write('OK:' + [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($box.Text)))
-} else {
-  [Console]::Out.Write('CANCEL')
-}
-`;
 
 /**
  * Opens a password window on the user's screen. By default it asks for a
@@ -178,146 +128,44 @@ export function promptWindow(name, details = '', timeoutSeconds = 300, { title, 
   const backend = windowBackend();
   if (backend === 'osascript') return promptWindowMac(details, timeoutSeconds, texts);
   if (backend === 'zenity') return promptWindowZenity(details, timeoutSeconds, texts);
-  return promptWindowWindows(name, details, timeoutSeconds, texts);
+  return promptWindowWindows(details, timeoutSeconds, texts);
 }
 
-function promptWindowWindows(name, details, timeoutSeconds, { title, note, okText }) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-STA', '-EncodedCommand', Buffer.from(WINDOW_SCRIPT, 'utf16le').toString('base64')],
-      {
-        env: {
-          ...process.env,
-          FACEDOWN_PROMPT_NAME: name,
-          FACEDOWN_PROMPT_DETAILS: details,
-          FACEDOWN_PROMPT_TIMEOUT: String(timeoutSeconds),
-          FACEDOWN_PROMPT_TITLE: title,
-          FACEDOWN_PROMPT_NOTE: note,
-          FACEDOWN_PROMPT_OK: okText,
-        },
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }
-    );
-    let out = '';
-    child.stdout.on('data', (c) => (out += c.toString('utf8')));
-    child.on('error', (e) => reject(new Error(`cannot open the password window: ${e.message}`)));
-    child.on('close', () => {
-      out = out.trim();
-      if (out.startsWith('OK:')) resolve(Buffer.from(out.slice(3), 'base64').toString('utf8'));
-      else if (out === 'TIMEOUT') reject(new PromptCancelled('nobody answered the password window in time'));
-      else if (out === 'CANCEL') reject(new PromptCancelled());
-      else reject(new Error('the password window failed to open'));
-    });
-  });
+async function promptWindowWindows(details, timeoutSeconds, texts) {
+  let out;
+  try {
+    out = await runWindowsWindow({ mode: 'password', details, timeoutSeconds, ...texts });
+  } catch (e) {
+    throw new Error(`cannot open the password window: ${e.message}`);
+  }
+  if (out.startsWith('OK:')) return Buffer.from(out.slice(3), 'base64').toString('utf8');
+  if (out === 'TIMEOUT') throw new PromptCancelled('nobody answered the password window in time');
+  if (out === 'CANCEL') throw new PromptCancelled();
+  throw new Error('the password window failed to open');
 }
 
-const CONFIRM_SCRIPT = `
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
-[System.Windows.Forms.Application]::EnableVisualStyles()
-
-$titleText = $env:FACEDOWN_CONFIRM_TITLE
-$details   = $env:FACEDOWN_CONFIRM_DETAILS
-$okText    = $env:FACEDOWN_CONFIRM_OK
-$timeout   = [int]$env:FACEDOWN_PROMPT_TIMEOUT
-
-$form = New-Object System.Windows.Forms.Form
-$form.Text = 'facedown'
-$form.ClientSize = New-Object System.Drawing.Size(460, 200)
-$form.StartPosition = 'CenterScreen'
-$form.FormBorderStyle = 'FixedDialog'
-$form.MaximizeBox = $false
-$form.MinimizeBox = $false
-$form.TopMost = $true
-$form.Font = New-Object System.Drawing.Font('Segoe UI', 9)
-
-$title = New-Object System.Windows.Forms.Label
-$title.Location = New-Object System.Drawing.Point(16, 14)
-$title.Size = New-Object System.Drawing.Size(428, 44)
-$title.UseMnemonic = $false
-$title.Font = New-Object System.Drawing.Font('Segoe UI', 10, [System.Drawing.FontStyle]::Bold)
-$title.Text = $titleText
-
-$info = New-Object System.Windows.Forms.Label
-$info.Location = New-Object System.Drawing.Point(16, 62)
-# As tall as the text needs, so nothing the user approves is ever cut off, and
-# "&" is shown as it is (a command can hold "&&").
-$info.Font = $form.Font # the height below is measured with it
-$info.UseMnemonic = $false
-$info.AutoSize = $true
-$info.MaximumSize = New-Object System.Drawing.Size(428, 0)
-$info.Text = $details
-$extra = [Math]::Max(0, $info.GetPreferredSize((New-Object System.Drawing.Size(428, 0))).Height - 86)
-$form.ClientSize = New-Object System.Drawing.Size(460, (200 + $extra))
-
-$ok = New-Object System.Windows.Forms.Button
-$ok.Text = $okText
-$ok.Location = New-Object System.Drawing.Point(254, (158 + $extra))
-$ok.Size = New-Object System.Drawing.Size(90, 28)
-$ok.DialogResult = [System.Windows.Forms.DialogResult]::OK
-
-$cancel = New-Object System.Windows.Forms.Button
-$cancel.Text = 'Cancel'
-$cancel.Location = New-Object System.Drawing.Point(354, (158 + $extra))
-$cancel.Size = New-Object System.Drawing.Size(90, 28)
-$cancel.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
-
-$form.Controls.AddRange(@($title, $info, $ok, $cancel))
-# Enter and Escape both mean Cancel: approving takes a deliberate click.
-$form.AcceptButton = $cancel
-$form.CancelButton = $cancel
-
-$script:timedOut = $false
-$timer = New-Object System.Windows.Forms.Timer
-if ($timeout -gt 0) {
-  $timer.Interval = $timeout * 1000
-  $timer.Add_Tick({ $script:timedOut = $true; $timer.Stop(); $form.Close() })
-  $timer.Start()
-}
-$form.Add_Shown({ $form.Activate(); $cancel.Focus() })
-
-$result = $form.ShowDialog()
-if ($script:timedOut) { [Console]::Out.Write('TIMEOUT') }
-elseif ($result -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write('YES') }
-else { [Console]::Out.Write('CANCEL') }
-`;
-
-/** A yes/no window. Resolves true only if the user clicked the OK button. */
-export function confirmWindow({ title, details, okText = 'Allow', timeoutSeconds = 120 }) {
+/**
+ * A yes/no window. Resolves true only if the user clicked the OK button.
+ * `items` is what is being approved (sites, commands), one per line.
+ */
+export function confirmWindow({ title, items = [], details, okText = 'Allow', timeoutSeconds = 120 }) {
   const backend = windowBackend();
-  if (backend === 'osascript') return confirmWindowMac({ title, details, okText, timeoutSeconds });
-  if (backend === 'zenity') return confirmWindowZenity({ title, details, okText, timeoutSeconds });
-  return confirmWindowWindows({ title, details, okText, timeoutSeconds });
+  if (backend !== 'osascript' && backend !== 'zenity') return confirmWindowWindows({ title, items, details, okText, timeoutSeconds });
+  const text = [...items, details].filter(Boolean).join('\n');
+  if (backend === 'osascript') return confirmWindowMac({ title, details: text, okText, timeoutSeconds });
+  return confirmWindowZenity({ title, details: text, okText, timeoutSeconds });
 }
 
-function confirmWindowWindows({ title, details, okText, timeoutSeconds }) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(
-      'powershell.exe',
-      ['-NoProfile', '-STA', '-EncodedCommand', Buffer.from(CONFIRM_SCRIPT, 'utf16le').toString('base64')],
-      {
-        env: {
-          ...process.env,
-          FACEDOWN_CONFIRM_TITLE: title,
-          FACEDOWN_CONFIRM_DETAILS: details,
-          FACEDOWN_CONFIRM_OK: okText,
-          FACEDOWN_PROMPT_TIMEOUT: String(timeoutSeconds),
-        },
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }
-    );
-    let out = '';
-    child.stdout.on('data', (c) => (out += c.toString('utf8')));
-    child.on('error', (e) => reject(new Error(`cannot open the confirmation window: ${e.message}`)));
-    child.on('close', () => {
-      out = out.trim();
-      if (out === 'YES') resolve(true);
-      else if (out === 'CANCEL' || out === 'TIMEOUT') resolve(false);
-      else reject(new Error('the confirmation window failed to open'));
-    });
-  });
+async function confirmWindowWindows(options) {
+  let out;
+  try {
+    out = await runWindowsWindow({ mode: 'confirm', ...options });
+  } catch (e) {
+    throw new Error(`cannot open the confirmation window: ${e.message}`);
+  }
+  if (out === 'YES') return true;
+  if (out === 'CANCEL' || out === 'TIMEOUT') return false;
+  throw new Error('the confirmation window failed to open');
 }
 
 // ---- macOS: native dialogs through osascript (JavaScript for Automation) ----
@@ -507,20 +355,19 @@ export async function confirmNewHosts(name, hosts, { description, forText } = {}
   const title = `Allow ${name} to be sent to ${target}${forText ? ` for ${forText}` : ''}?`;
   const details = [
     description ? `${name}: ${description}` : null,
-    `New: ${shown.join(', ')}`,
     'Only allow sites you trust with this secret. If you did not ask for this, click Cancel.',
   ]
     .filter(Boolean)
     .join('\n');
-  return confirmAction({ title, details, okText: 'Allow' });
+  return confirmAction({ title, items: shown, details, okText: 'Allow' });
 }
 
 /** Ask the user to let these commands use a key. Resolves true or false. */
 export function confirmCommands(name, commands, { description, folder } = {}) {
   return confirmAction({
     title: commands.length === 1 ? `Let this command use ${name}?` : `Let these ${commands.length} commands use ${name}?`,
+    items: commands,
     details: [
-      ...commands,
       `Runs in: ${folder}`,
       description ? `${name}: ${description}` : null,
       'The command gets the real value. A script it starts can be changed later. If you did not ask for this, click Cancel.',
@@ -550,9 +397,9 @@ export function confirmAnyCommand(name, { description } = {}) {
  * When a window can open it is always a window, even from a terminal, so a
  * program that types into a terminal cannot answer it.
  */
-export async function confirmAction({ title, details, okText }) {
-  if (canPromptInWindow()) return confirmWindow({ title, details, okText });
-  if (canPromptInTerminal()) return confirmTerminal(`${title}\n${details}\n`);
+export async function confirmAction({ title, items = [], details, okText }) {
+  if (canPromptInWindow()) return confirmWindow({ title, items, details, okText });
+  if (canPromptInTerminal()) return confirmTerminal([title, ...items, details, ''].join('\n'));
   throw new PromptCancelled('there is no window or terminal to ask the user in');
 }
 

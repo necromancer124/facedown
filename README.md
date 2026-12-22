@@ -163,7 +163,13 @@ repos"), and Claude uses the facedown tools.
   </tr>
 </table>
 
-In the windows, Enter means **Cancel**: approving always takes a click.
+In the approval windows, Enter means **Cancel**: approving always takes a click.
+
+On Windows, the windows follow your light or dark setting and look close to the
+app that opened them (Claude, Codex, or a plain gray for Cursor and VS Code).
+Choose one yourself with `facedown theme claude`, `codex` or `facedown`, add
+`--accent "#0D9488"` for your own accent color, or go back with
+`facedown theme auto`. macOS and Linux show the system's own dialogs.
 
 ## Use it in a terminal
 
@@ -239,6 +245,7 @@ facedown run --stdin REGISTRY_TOKEN -- docker login -u me --password-stdin regis
 | `facedown rm NAME` | Delete a secret (asks you first) |
 | `facedown export FILE` / `import FILE` | Move a vault to another computer, with a passphrase |
 | `facedown import .env` | Move the keys of a plain `.env` file into the vault |
+| `facedown theme NAME` | How the windows look (Windows only) |
 | `facedown doctor` | Check the whole setup and say what's wrong |
 | `facedown log [NAME]` | When each key was used, by which tool, for which site (never the value) |
 | `facedown mcp` | Start the MCP server for AI agents |

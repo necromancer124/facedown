@@ -22,12 +22,16 @@ is in [docs/STABILITY.md](docs/STABILITY.md).
   (quotes, spaces, a `<placeholder>` left in, an address without a password),
   without showing it (#43).
 - FAQ: which tools read a key from their own environment variable (#24).
+- New windows on Windows: sharp at any screen scaling (they were blurry above
+  100%), light or dark like your apps, and each site or command to approve in
+  its own box. They look close to the app that opened them; `facedown theme`
+  picks a look or an accent color.
 
 ### Security
 - Setting a new value for a key whose allowed sites were edited by hand no
   longer keeps those sites. They were refused for the old value, but came
   along with the next `facedown set`.
-- The Windows confirmation window grows with its text. Long lists of sites were
+- The Windows confirmation window fits its text. Long lists of sites were
   cut off, and `&` was not shown.
 
 ### Changed
